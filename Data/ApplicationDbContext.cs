@@ -1,0 +1,43 @@
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+using QuickHelpDesk.Models;
+
+namespace QuickHelpDesk.Data;
+
+public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
+{
+    public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options) : base(options) { }
+
+    public DbSet<Company> Companies => Set<Company>();
+    public DbSet<Contact> Contacts => Set<Contact>();
+    public DbSet<Ticket> Tickets => Set<Ticket>();
+    public DbSet<TicketNote> TicketNotes => Set<TicketNote>();
+    public DbSet<EmailMessage> Emails => Set<EmailMessage>();
+    public DbSet<EmailAttachment> EmailAttachments => Set<EmailAttachment>();
+    public DbSet<TicketSuggestion> TicketSuggestions => Set<TicketSuggestion>();
+    public DbSet<KnowledgeArticle> KnowledgeArticles => Set<KnowledgeArticle>();
+    public DbSet<AppNotification> Notifications => Set<AppNotification>();
+    public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
+    public DbSet<CallLog> CallLogs => Set<CallLog>();
+    public DbSet<AppSettings> Settings => Set<AppSettings>();
+
+    protected override void OnModelCreating(ModelBuilder b)
+    {
+        base.OnModelCreating(b);
+        b.Entity<Company>().HasMany(c => c.Contacts).WithOne(c => c.Company!).HasForeignKey(c => c.CompanyId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<Company>().HasMany(c => c.Tickets).WithOne(t => t.Company!).HasForeignKey(t => t.CompanyId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<Ticket>().HasMany(t => t.Emails).WithOne(e => e.Ticket!).HasForeignKey(e => e.TicketId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<Ticket>().HasMany(t => t.Notes).WithOne().HasForeignKey(n => n.TicketId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<Ticket>().HasOne(t => t.Contact).WithMany().HasForeignKey(t => t.ContactId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<EmailMessage>().HasMany(e => e.Attachments).WithOne().HasForeignKey(a => a.EmailMessageId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<EmailMessage>().HasOne(e => e.Company).WithMany().HasForeignKey(e => e.CompanyId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<EmailMessage>().HasIndex(e => e.MessageId);
+        b.Entity<Contact>().HasIndex(c => c.Email);
+        b.Entity<TicketSuggestion>().HasOne(s => s.Contact).WithMany().HasForeignKey(s => s.ContactId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<TicketSuggestion>().HasOne(s => s.Company).WithMany().HasForeignKey(s => s.CompanyId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<TicketSuggestion>().HasOne(s => s.EmailMessage).WithMany().HasForeignKey(s => s.EmailMessageId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<CallLog>().HasOne(s => s.Contact).WithMany().HasForeignKey(s => s.ContactId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<CallLog>().HasOne(s => s.Company).WithMany().HasForeignKey(s => s.CompanyId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<AppSettings>().Property(s => s.Id).ValueGeneratedNever();
+    }
+}

@@ -1,0 +1,10 @@
+@inject NavigationManager Nav
+@code {
+    [CascadingParameter] Task<AuthenticationState> AuthState { get; set; }
+    protected override async Task OnInitializedAsync()
+    {
+        var s = await AuthState;
+        if (s.User.Identity?.IsAuthenticated == true) Nav.NavigateTo("not-found");
+        else Nav.NavigateTo("login?redirectUrl=" + Uri.EscapeDataString(Nav.ToBaseRelativePath(Nav.Uri)), true);
+    }
+}

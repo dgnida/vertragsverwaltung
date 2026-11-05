@@ -1,0 +1,77 @@
+@page "/knowledge"
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject DialogService Dialog
+@inject NotificationService Toast
+
+<PageTitle>Wissensdatenbank</PageTitle>
+<RadzenRow Gap="1rem">
+    <RadzenColumn Size="12" SizeMD="4">
+        <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" class="rz-mb-2">
+            <RadzenText TextStyle="TextStyle.H5" class="rz-mb-0">Standard-E-Mails</RadzenText>
+            <RadzenButton Icon="add" Size="ButtonSize.Small" Click="@(() => current = new KnowledgeArticle())" />
+        </RadzenStack>
+        <RadzenDataGrid Data="articles" TItem="KnowledgeArticle" AllowFiltering="true" FilterMode="FilterMode.Simple" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive"
+                        Density="Density.Compact" AllowSorting="true" RowClick="@(a => current = Clone(a.Data))" Style="cursor:pointer">
+            <Columns>
+                <RadzenDataGridColumn Property="Category" Title="Kategorie" Width="120px" />
+                <RadzenDataGridColumn Property="Title" Title="Titel" />
+            </Columns>
+        </RadzenDataGrid>
+    </RadzenColumn>
+    <RadzenColumn Size="12" SizeMD="8">
+        @if (current != null)
+        {
+            <RadzenCard>
+                <RadzenRow Gap="1rem">
+                    <RadzenColumn Size="12" SizeMD="6"><RadzenFormField Text="Titel" Style="width:100%"><RadzenTextBox @bind-Value="current.Title" /></RadzenFormField></RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="6"><RadzenFormField Text="Kategorie" Style="width:100%"><RadzenAutoComplete @bind-Value="current.Category" Data="categories" /></RadzenFormField></RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="6"><RadzenFormField Text="Betreff-Vorschlag" Style="width:100%"><RadzenTextBox @bind-Value="current.Subject" /></RadzenFormField></RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="6"><RadzenFormField Text="Stichworte (für KI/Suche)" Style="width:100%"><RadzenTextBox @bind-Value="current.Keywords" /></RadzenFormField></RadzenColumn>
+                    <RadzenColumn Size="12"><RadzenHtmlEditor @bind-Value="current.Body" Style="height:400px" /></RadzenColumn>
+                </RadzenRow>
+                <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="0.5rem" class="rz-mt-3">
+                    @if (current.Id != 0) { <RadzenButton Icon="delete" Text="Löschen" ButtonStyle="ButtonStyle.Danger" Variant="Variant.Outlined" Click="Delete" /> }
+                    <RadzenButton Icon="save" Text="Speichern" Click="Save" />
+                </RadzenStack>
+            </RadzenCard>
+        }
+        else
+        {
+            <RadzenText>Artikel auswählen oder neu anlegen. Die Standard-E-Mails stehen im E-Mail-Editor als Vorlage und der KI als Wissensbasis zur Verfügung.</RadzenText>
+        }
+    </RadzenColumn>
+</RadzenRow>
+
+@code {
+    List<KnowledgeArticle> articles = new();
+    List<string> categories = new();
+    KnowledgeArticle? current;
+
+    protected override async Task OnInitializedAsync() => await Load();
+    async Task Load()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        articles = await db.KnowledgeArticles.OrderBy(a => a.Category).ThenBy(a => a.Title).ToListAsync();
+        categories = articles.Where(a => a.Category != null).Select(a => a.Category!).Distinct().ToList();
+    }
+    static KnowledgeArticle Clone(KnowledgeArticle a) => new() { Id = a.Id, Title = a.Title, Category = a.Category, Keywords = a.Keywords, Subject = a.Subject, Body = a.Body };
+    async Task Save()
+    {
+        if (string.IsNullOrWhiteSpace(current!.Title)) { Toast.Notify(NotificationSeverity.Warning, "Titel fehlt"); return; }
+        await using var db = await DbFactory.CreateDbContextAsync();
+        current.UpdatedAt = DateTime.Now;
+        if (current.Id == 0) db.KnowledgeArticles.Add(current); else db.KnowledgeArticles.Update(current);
+        await db.SaveChangesAsync();
+        Toast.Notify(NotificationSeverity.Success, "Gespeichert");
+        await Load();
+    }
+    async Task Delete()
+    {
+        if (await Dialog.Confirm("Artikel löschen?", "Löschen") != true) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        db.KnowledgeArticles.Remove((await db.KnowledgeArticles.FindAsync(current!.Id))!);
+        await db.SaveChangesAsync();
+        current = null;
+        await Load();
+    }
+}

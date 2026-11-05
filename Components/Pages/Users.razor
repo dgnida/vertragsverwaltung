@@ -1,0 +1,96 @@
+@page "/users"
+@attribute [Authorize(Roles = "Admin")]
+@inject UserManager<ApplicationUser> UserManager
+@inject NotificationService Toast
+@inject PresenceService Presence
+@using Microsoft.AspNetCore.Identity
+
+<PageTitle>Benutzer</PageTitle>
+<RadzenText TextStyle="TextStyle.H4">Benutzer</RadzenText>
+<RadzenRow Gap="1rem">
+    <RadzenColumn Size="12" SizeMD="7">
+        <RadzenDataGrid Data="users" TItem="ApplicationUser" Density="Density.Compact" RowClick="@(a => Select(a.Data))" Style="cursor:pointer">
+            <Columns>
+                <RadzenDataGridColumn Title="" Width="40px"><Template><RadzenIcon Icon="circle" IconColor="@(Presence.IsOnline(context.Id) ? Colors.Success : Colors.Base300)" Style="font-size:12px" /></Template></RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="UserName" Title="Benutzername" />
+                <RadzenDataGridColumn Property="DisplayName" Title="Anzeigename" />
+                <RadzenDataGridColumn Property="Email" Title="E-Mail" />
+                <RadzenDataGridColumn Property="PhoneExtension" Title="Nebenstelle" Width="110px" />
+            </Columns>
+        </RadzenDataGrid>
+        <RadzenButton Icon="person_add" Text="Neuer Benutzer" class="rz-mt-2" Click="@(() => Select(new ApplicationUser()))" />
+    </RadzenColumn>
+    <RadzenColumn Size="12" SizeMD="5">
+        @if (edit != null)
+        {
+            <RadzenCard>
+                <RadzenStack Gap="0.75rem">
+                    <RadzenFormField Text="Benutzername" Style="width:100%"><RadzenTextBox @bind-Value="edit.UserName" Disabled="@(edit.Id != null && users.Any(u => u.Id == edit.Id))" /></RadzenFormField>
+                    <RadzenFormField Text="Anzeigename" Style="width:100%"><RadzenTextBox @bind-Value="edit.DisplayName" /></RadzenFormField>
+                    <RadzenFormField Text="E-Mail" Style="width:100%"><RadzenTextBox @bind-Value="edit.Email" /></RadzenFormField>
+                    <RadzenFormField Text="NFON-Nebenstelle" Style="width:100%"><RadzenTextBox @bind-Value="edit.PhoneExtension" /></RadzenFormField>
+                    <RadzenFormField Text="@(isNew ? "Passwort" : "Neues Passwort (leer = unverändert)")" Style="width:100%"><RadzenPassword @bind-Value="password" /></RadzenFormField>
+                    <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" AlignItems="AlignItems.Center">
+                        <RadzenCheckBox @bind-Value="isAdmin" Name="adm" /><RadzenLabel Text="Administrator" Component="adm" />
+                    </RadzenStack>
+                    <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="0.5rem">
+                        @if (!isNew) { <RadzenButton Icon="delete" ButtonStyle="ButtonStyle.Danger" Variant="Variant.Outlined" Text="Löschen" Click="Delete" /> }
+                        <RadzenButton Icon="save" Text="Speichern" Click="Save" />
+                    </RadzenStack>
+                </RadzenStack>
+            </RadzenCard>
+        }
+    </RadzenColumn>
+</RadzenRow>
+
+@code {
+    List<ApplicationUser> users = new();
+    ApplicationUser? edit;
+    bool isNew, isAdmin;
+    string? password;
+
+    protected override async Task OnInitializedAsync() => await Load();
+    async Task Load() => users = await UserManager.Users.OrderBy(u => u.UserName).ToListAsync();
+
+    async Task Select(ApplicationUser u)
+    {
+        isNew = string.IsNullOrEmpty(u.UserName);
+        edit = isNew ? u : await UserManager.FindByIdAsync(u.Id);
+        isAdmin = !isNew && await UserManager.IsInRoleAsync(edit!, "Admin");
+        password = null;
+    }
+
+    async Task Save()
+    {
+        IdentityResult r;
+        if (isNew)
+        {
+            if (string.IsNullOrEmpty(password)) { Toast.Notify(NotificationSeverity.Warning, "Passwort erforderlich"); return; }
+            r = await UserManager.CreateAsync(edit!, password);
+            if (r.Succeeded) await UserManager.AddToRoleAsync(edit!, "Support");
+        }
+        else
+        {
+            r = await UserManager.UpdateAsync(edit!);
+            if (r.Succeeded && !string.IsNullOrEmpty(password))
+            {
+                var token = await UserManager.GeneratePasswordResetTokenAsync(edit!);
+                r = await UserManager.ResetPasswordAsync(edit!, token, password);
+            }
+        }
+        if (!r.Succeeded) { Toast.Notify(NotificationSeverity.Error, "Fehler", string.Join(" ", r.Errors.Select(e => e.Description))); return; }
+        var inAdmin = await UserManager.IsInRoleAsync(edit!, "Admin");
+        if (isAdmin && !inAdmin) await UserManager.AddToRoleAsync(edit!, "Admin");
+        if (!isAdmin && inAdmin) await UserManager.RemoveFromRoleAsync(edit!, "Admin");
+        Toast.Notify(NotificationSeverity.Success, "Gespeichert");
+        isNew = false; password = null;
+        await Load();
+    }
+
+    async Task Delete()
+    {
+        await UserManager.DeleteAsync(edit!);
+        edit = null;
+        await Load();
+    }
+}

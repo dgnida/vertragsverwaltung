@@ -1,0 +1,36 @@
+@page "/contacts"
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject NavigationManager Nav
+@inject DialogService Dialog
+
+<PageTitle>Ansprechpartner</PageTitle>
+<RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" class="rz-mb-2">
+    <RadzenText TextStyle="TextStyle.H4" class="rz-mb-0">Ansprechpartner</RadzenText>
+    <RadzenButton Icon="person_add" Text="Neu" Click="@(() => Edit(null))" />
+</RadzenStack>
+<RadzenDataGrid Data="contacts" TItem="Contact" AllowFiltering="true" FilterMode="FilterMode.Simple" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive"
+                AllowSorting="true" AllowPaging="true" PageSize="25" Density="Density.Compact">
+    <Columns>
+        <RadzenDataGridColumn Property="LastName" Title="Nachname" />
+        <RadzenDataGridColumn Property="FirstName" Title="Vorname" />
+        <RadzenDataGridColumn Property="Company.Name" Title="Firma"><Template><RadzenLink Path="@($"companies/{context.CompanyId}")" Text="@context.Company?.Name" /></Template></RadzenDataGridColumn>
+        <RadzenDataGridColumn Property="Email" Title="E-Mail" />
+        <RadzenDataGridColumn Property="Phone" Title="Telefon"><Template><PhoneLink Number="@context.Phone" /></Template></RadzenDataGridColumn>
+        <RadzenDataGridColumn Property="Mobile" Title="Mobil"><Template><PhoneLink Number="@context.Mobile" /></Template></RadzenDataGridColumn>
+        <RadzenDataGridColumn Title="" Width="60px" Filterable="false" Sortable="false"><Template><RadzenButton Icon="edit" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" Click="@(() => Edit(context.Id))" /></Template></RadzenDataGridColumn>
+    </Columns>
+</RadzenDataGrid>
+
+@code {
+    List<Contact> contacts = new();
+    protected override async Task OnInitializedAsync() => await Load();
+    async Task Load()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        contacts = await db.Contacts.Include(c => c.Company).OrderBy(c => c.LastName).ToListAsync();
+    }
+    async Task Edit(int? id)
+    {
+        if (await Dialog.OpenAsync<ContactEditDialog>("Ansprechpartner", new() { ["ContactId"] = id }, new DialogOptions { Width = "640px" }) != null) await Load();
+    }
+}

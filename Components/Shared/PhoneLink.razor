@@ -1,0 +1,31 @@
+@inject TelephonyService Phone
+@inject IJSRuntime JS
+@inject NotificationService Toast
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+
+@if (!string.IsNullOrWhiteSpace(Number))
+{
+    <span style="white-space:nowrap">
+        <RadzenButton Icon="call" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" ButtonStyle="ButtonStyle.Success" title="Anrufen" Click="Dial" />
+        @Number
+    </span>
+}
+
+@code {
+    [Parameter] public string? Number { get; set; }
+    [CascadingParameter] Task<AuthenticationState> AuthState { get; set; }
+
+    async Task Dial()
+    {
+        try
+        {
+            var uid = (await AuthState).User.UserId();
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var ext = (await db.Users.FindAsync(uid))?.PhoneExtension;
+            var url = await Phone.DialAsync(Number!, ext);
+            if (url != null) await JS.InvokeVoidAsync("qhd.open", url);
+            else Toast.Notify(NotificationSeverity.Success, "Anruf wird aufgebaut", Number);
+        }
+        catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "Anruf fehlgeschlagen", ex.Message); }
+    }
+}

@@ -1,0 +1,137 @@
+@page "/suggestions"
+@implements IDisposable
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject NavigationManager Nav
+@inject TicketService TicketSvc
+@inject MailService Mail
+@inject NotificationService Toast
+@inject AppEvents Events
+
+<PageTitle>Ticket-Vorschläge</PageTitle>
+<RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" class="rz-mb-2">
+    <RadzenText TextStyle="TextStyle.H4" class="rz-mb-0">Ticket-Vorschläge aus E-Mails</RadzenText>
+    <RadzenButton Icon="sync" Text="Postfach jetzt abrufen" IsBusy="polling" Click="Poll" Variant="Variant.Outlined" />
+</RadzenStack>
+
+@if (items.Count == 0) { <RadzenText>Keine offenen Vorschläge.</RadzenText> }
+
+@foreach (var s in items)
+{
+    var st = state[s.Id];
+    <RadzenCard class="rz-mb-3">
+        <RadzenRow Gap="1rem">
+            <RadzenColumn Size="12" SizeLG="7">
+                <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0">@s.EmailMessage?.Date.ToString("g") · @(s.EmailMessage?.FromName) &lt;@s.EmailMessage?.From&gt;</RadzenText>
+                <RadzenFormField Text="Ticket-Titel" Style="width:100%"><RadzenTextBox @bind-Value="s.SuggestedTitle" /></RadzenFormField>
+                <div class="qhd-mail-body rz-mt-2" style="max-height:220px"><pre style="white-space:pre-wrap;font-family:inherit;margin:0">@Short(s.EmailMessage?.BodyText)</pre></div>
+                @if (s.EmailMessage?.Attachments.Count > 0)
+                {
+                    <RadzenText TextStyle="TextStyle.Caption">📎 @string.Join(", ", s.EmailMessage.Attachments.Select(a => a.FileName))</RadzenText>
+                }
+            </RadzenColumn>
+            <RadzenColumn Size="12" SizeLG="5">
+                <RadzenFormField Text="Firma" Style="width:100%">
+                    <RadzenDropDown TValue="int?" Data="companies" TextProperty="Name" ValueProperty="Id" @bind-Value="s.CompanyId" AllowClear="true"
+                                    AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" Placeholder="— neue Firma anlegen —" Change="@(_ => CompanyChanged(s))" />
+                </RadzenFormField>
+                @if (s.CompanyId == null)
+                {
+                    <RadzenStack Gap="0.25rem" class="rz-mt-2 rz-p-2" Style="border:1px dashed var(--rz-base-400);border-radius:4px">
+                        <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem">
+                            <RadzenCheckBox @bind-Value="st.CreateCompany" /> <RadzenText TextStyle="TextStyle.Subtitle2" class="rz-mb-0">Neue Firma anlegen</RadzenText>
+                        </RadzenStack>
+                        <RadzenTextBox @bind-Value="s.NewCompanyName" Placeholder="Firmenname" Disabled="!st.CreateCompany" />
+                        <RadzenTextBox @bind-Value="s.NewCompanyDomain" Placeholder="Domäne" Disabled="!st.CreateCompany" />
+                    </RadzenStack>
+                }
+                <RadzenFormField Text="Ansprechpartner" Style="width:100%" class="rz-mt-2">
+                    <RadzenDropDown TValue="int?" Data="@(contacts.Where(c => c.CompanyId == s.CompanyId))" TextProperty="FullName" ValueProperty="Id" @bind-Value="s.ContactId" AllowClear="true" Placeholder="— neuen Ansprechpartner anlegen —" />
+                </RadzenFormField>
+                @if (s.ContactId == null)
+                {
+                    <RadzenStack Gap="0.25rem" class="rz-mt-2 rz-p-2" Style="border:1px dashed var(--rz-base-400);border-radius:4px">
+                        <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem">
+                            <RadzenCheckBox @bind-Value="st.CreateContact" /> <RadzenText TextStyle="TextStyle.Subtitle2" class="rz-mb-0">Absender als Ansprechpartner aufnehmen</RadzenText>
+                        </RadzenStack>
+                        <RadzenStack Orientation="Orientation.Horizontal" Gap="0.25rem">
+                            <RadzenTextBox @bind-Value="s.NewContactFirstName" Placeholder="Vorname" Disabled="!st.CreateContact" Style="flex:1" />
+                            <RadzenTextBox @bind-Value="s.NewContactLastName" Placeholder="Nachname" Disabled="!st.CreateContact" Style="flex:1" />
+                        </RadzenStack>
+                        <RadzenTextBox @bind-Value="s.NewContactEmail" Placeholder="E-Mail" Disabled="!st.CreateContact" />
+                        <RadzenTextBox @bind-Value="s.NewContactPhone" Placeholder="Telefon (aus Signatur)" Disabled="!st.CreateContact" />
+                    </RadzenStack>
+                }
+                <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="0.5rem" class="rz-mt-3">
+                    <RadzenButton Text="Ablehnen" ButtonStyle="ButtonStyle.Light" Click="@(() => Reject(s))" />
+                    <RadzenButton Icon="check" Text="Ticket anlegen" ButtonStyle="ButtonStyle.Success" Click="@(() => Accept(s))" />
+                </RadzenStack>
+            </RadzenColumn>
+        </RadzenRow>
+    </RadzenCard>
+}
+
+@code {
+    class UiState { public bool CreateCompany = true; public bool CreateContact = true; }
+    [CascadingParameter] Task<AuthenticationState> AuthState { get; set; }
+    List<TicketSuggestion> items = new();
+    Dictionary<int, UiState> state = new();
+    List<Company> companies = new();
+    List<Contact> contacts = new();
+    bool polling;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Events.DataChanged += OnData;
+        await Load();
+    }
+
+    async Task Load()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        items = await db.TicketSuggestions.Include(s => s.EmailMessage).ThenInclude(e => e!.Attachments)
+            .Where(s => s.Status == SuggestionStatus.Offen).OrderByDescending(s => s.CreatedAt).ToListAsync();
+        foreach (var i in items) if (!state.ContainsKey(i.Id)) state[i.Id] = new UiState { CreateCompany = !string.IsNullOrEmpty(i.NewCompanyName) };
+        companies = await db.Companies.OrderBy(c => c.Name).ToListAsync();
+        contacts = await db.Contacts.OrderBy(c => c.LastName).ToListAsync();
+    }
+
+    void CompanyChanged(TicketSuggestion s)
+    {
+        if (s.ContactId != null && contacts.FirstOrDefault(c => c.Id == s.ContactId)?.CompanyId != s.CompanyId) s.ContactId = null;
+        s.ContactId ??= contacts.FirstOrDefault(c => s.CompanyId == c.CompanyId && string.Equals(c.Email, s.EmailMessage?.From, StringComparison.OrdinalIgnoreCase))?.Id;
+    }
+
+    static string Short(string? t) => t == null ? "" : t.Length > 2000 ? t[..2000] + "…" : t;
+
+    async Task Accept(TicketSuggestion s)
+    {
+        try
+        {
+            var st = state[s.Id];
+            var t = await TicketSvc.AcceptSuggestionAsync(s, st.CreateCompany, st.CreateContact, (await AuthState).User.UserId());
+            Nav.NavigateTo($"tickets/{t.Id}");
+        }
+        catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "Fehler", ex.Message); }
+    }
+
+    async Task Reject(TicketSuggestion s)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var e = await db.TicketSuggestions.FindAsync(s.Id);
+        e!.Status = SuggestionStatus.Abgelehnt;
+        await db.SaveChangesAsync();
+        Events.RaiseData();
+    }
+
+    async Task Poll()
+    {
+        polling = true;
+        var n = await Mail.PollAsync();
+        polling = false;
+        Toast.Notify(NotificationSeverity.Info, "Postfach abgerufen", $"{n} neue E-Mail(s)");
+        await Load();
+    }
+
+    void OnData() => InvokeAsync(async () => { await Load(); StateHasChanged(); });
+    public void Dispose() => Events.DataChanged -= OnData;
+}

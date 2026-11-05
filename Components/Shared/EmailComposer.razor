@@ -1,0 +1,141 @@
+@inject MailService Mail
+@inject AiService Ai
+@inject SettingsService Settings
+@inject DialogService Dialog
+@inject NotificationService Toast
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+
+<DropZone HandlePaste="true" OnFile="AddAttachment">
+    <RadzenStack Gap="0.75rem">
+        <RadzenRow Gap="0.5rem">
+            <RadzenColumn Size="12" SizeMD="6">
+                <RadzenFormField Text="An" Style="width:100%"><RadzenTextBox @bind-Value="draft.To" /></RadzenFormField>
+            </RadzenColumn>
+            <RadzenColumn Size="12" SizeMD="6">
+                <RadzenFormField Text="Cc" Style="width:100%"><RadzenTextBox @bind-Value="draft.Cc" /></RadzenFormField>
+            </RadzenColumn>
+        </RadzenRow>
+        <RadzenFormField Text="Betreff" Style="width:100%"><RadzenTextBox @bind-Value="draft.Subject" /></RadzenFormField>
+
+        <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" AlignItems="AlignItems.End" Wrap="FlexWrap.Wrap">
+            <RadzenFormField Text="Standard-E-Mail einfügen" Style="min-width:320px;flex:1">
+                <RadzenDropDown TValue="int?" Data="articles" TextProperty="Title" ValueProperty="Id" @bind-Value="selectedArticle"
+                                AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" AllowClear="true" Change="InsertArticle" />
+            </RadzenFormField>
+            <RadzenButton Icon="auto_awesome" Text="KI-Vorschlag" ButtonStyle="ButtonStyle.Secondary" IsBusy="aiBusy" BusyText="KI denkt nach…"
+                          Click="AiSuggest" Disabled="@(!aiAvailable || string.IsNullOrEmpty(RequestText))"
+                          title="@(aiAvailable ? "Passende Standard-E-Mails wählen und als Antwort umformulieren" : "Kein Anthropic API-Key hinterlegt")" />
+            <RadzenTextBox @bind-Value="aiInstruction" Placeholder="Zusatzanweisung für die KI (optional)" Style="flex:1;min-width:200px" />
+        </RadzenStack>
+        @if (!string.IsNullOrEmpty(aiReasoning))
+        {
+            <RadzenAlert AlertStyle="AlertStyle.Info" Variant="Variant.Flat" Shade="Shade.Lighter" Size="AlertSize.Small" AllowClose="true">
+                KI: @aiReasoning @(aiArticles.Count > 0 ? $"(verwendet: {string.Join(", ", aiArticles)})" : "")
+            </RadzenAlert>
+        }
+
+        <RadzenHtmlEditor @bind-Value="draft.BodyHtml" Style="height:360px" UploadUrl="" />
+
+        <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" Wrap="FlexWrap.Wrap" AlignItems="AlignItems.Center">
+            <RadzenIcon Icon="attach_file" />
+            @if (draft.Attachments.Count == 0)
+            {
+                <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0">Dateien hierher ziehen oder Screenshot mit Strg+V einfügen</RadzenText>
+            }
+            @foreach (var a in draft.Attachments)
+            {
+                <RadzenBadge BadgeStyle="BadgeStyle.Light" Style="padding:4px 8px;text-transform:none">
+                    @a.FileName (@(a.Data.Length / 1024) KB)
+                    <RadzenButton Icon="close" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" Click="@(() => draft.Attachments.Remove(a))" />
+                </RadzenBadge>
+            }
+            <InputFile OnChange="PickFiles" multiple style="max-width:240px" />
+        </RadzenStack>
+
+        <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="0.5rem">
+            <RadzenButton Text="Abbrechen" ButtonStyle="ButtonStyle.Light" Click="@(() => Dialog.Close(null))" />
+            <RadzenButton Icon="send" Text="Senden" IsBusy="sending" BusyText="Sende…" Click="Send" />
+        </RadzenStack>
+    </RadzenStack>
+</DropZone>
+
+@code {
+    [Parameter] public EmailDraft Draft { get; set; } = new();
+    /// <summary>Text der ursprünglichen Anfrage (für KI-Vorschlag).</summary>
+    [Parameter] public string? RequestText { get; set; }
+    [Parameter] public string? RequestSubject { get; set; }
+    [Parameter] public string? ContactName { get; set; }
+    [CascadingParameter] Task<AuthenticationState> AuthState { get; set; }
+
+    EmailDraft draft = new();
+    List<KnowledgeArticle> articles = new();
+    int? selectedArticle;
+    bool aiAvailable, aiBusy, sending;
+    string? aiInstruction, aiReasoning;
+    List<string> aiArticles = new();
+    string? signature;
+
+    protected override async Task OnInitializedAsync()
+    {
+        draft = Draft;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        articles = await db.KnowledgeArticles.OrderBy(a => a.Category).ThenBy(a => a.Title).ToListAsync();
+        aiAvailable = await Ai.IsConfiguredAsync();
+        signature = (await Settings.GetAsync()).Signature;
+        if (string.IsNullOrEmpty(draft.BodyHtml) && !string.IsNullOrEmpty(signature)) draft.BodyHtml = "<p><br></p>" + signature;
+    }
+
+    string Salutation() => string.IsNullOrWhiteSpace(ContactName) ? "Guten Tag," : $"Guten Tag {ContactName},";
+
+    void InsertArticle()
+    {
+        var a = articles.FirstOrDefault(x => x.Id == selectedArticle);
+        if (a == null) return;
+        if (string.IsNullOrWhiteSpace(draft.Subject) && !string.IsNullOrWhiteSpace(a.Subject)) draft.Subject = a.Subject!;
+        draft.BodyHtml = $"<p>{System.Net.WebUtility.HtmlEncode(Salutation())}</p>{a.Body}{(draft.BodyHtml ?? "")}";
+        selectedArticle = null;
+    }
+
+    async Task AiSuggest()
+    {
+        aiBusy = true;
+        try
+        {
+            var user = (await AuthState).User.FindFirst("DisplayName")?.Value;
+            var r = await Ai.SuggestReplyAsync(RequestSubject ?? draft.Subject, RequestText ?? "", ContactName, user, aiInstruction);
+            draft.BodyHtml = r.BodyHtml + (string.IsNullOrEmpty(signature) ? "" : signature);
+            if (string.IsNullOrWhiteSpace(draft.Subject)) draft.Subject = r.Subject;
+            aiReasoning = r.Reasoning;
+            aiArticles = articles.Where(a => r.ArticleIds.Contains(a.Id)).Select(a => a.Title).ToList();
+        }
+        catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "KI-Vorschlag fehlgeschlagen", ex.Message, 10000); }
+        finally { aiBusy = false; }
+    }
+
+    void AddAttachment(DraftAttachment a) { draft.Attachments.Add(a); StateHasChanged(); }
+
+    async Task PickFiles(InputFileChangeEventArgs e)
+    {
+        foreach (var f in e.GetMultipleFiles(20))
+        {
+            using var ms = new MemoryStream();
+            await f.OpenReadStream(25 * 1024 * 1024).CopyToAsync(ms);
+            draft.Attachments.Add(new DraftAttachment { FileName = f.Name, ContentType = string.IsNullOrEmpty(f.ContentType) ? "application/octet-stream" : f.ContentType, Data = ms.ToArray() });
+        }
+    }
+
+    async Task Send()
+    {
+        if (string.IsNullOrWhiteSpace(draft.To)) { Toast.Notify(NotificationSeverity.Warning, "Empfänger fehlt"); return; }
+        sending = true;
+        try
+        {
+            var uid = (await AuthState).User.UserId();
+            var e = await Mail.SendAsync(draft, uid);
+            Toast.Notify(NotificationSeverity.Success, "E-Mail gesendet", draft.Subject);
+            Dialog.Close(e);
+        }
+        catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "Versand fehlgeschlagen", ex.Message, 10000); }
+        finally { sending = false; }
+    }
+}

@@ -1,0 +1,141 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject CookieThemeService CookieThemeService
+@inject AppEvents Events
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject NavigationManager Nav
+@inject NotificationService Toast
+<RadzenComponents />
+
+<RadzenLayout>
+    <RadzenHeader>
+        <RadzenRow JustifyContent="JustifyContent.Start" AlignItems="AlignItems.Center" Gap="0">
+            <RadzenColumn Size="5">
+                <RadzenSidebarToggle Click="@(() => sidebarExpanded = !sidebarExpanded)"></RadzenSidebarToggle>
+            </RadzenColumn>
+            <RadzenColumn Size="7">
+                <RadzenStack AlignItems="AlignItems.Center" Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="0.5rem" class="rz-px-2">
+                    <AuthorizeView>
+                        <Authorized>
+                            <RadzenButton Icon="notifications" Variant="Variant.Text" ButtonStyle="ButtonStyle.Base" Click="@(args => ShowNotifications(args))" @ref="bell">
+                                @if (unread.Count > 0) { <RadzenBadge BadgeStyle="BadgeStyle.Danger" IsPill="true" Text="@unread.Count.ToString()" /> }
+                            </RadzenButton>
+                            <RadzenText TextStyle="TextStyle.Body2" class="rz-mb-0">@context.User.FindFirst("DisplayName")?.Value</RadzenText>
+                            <RadzenButton Icon="logout" Variant="Variant.Text" ButtonStyle="ButtonStyle.Base" title="Abmelden" Click="@(() => Nav.NavigateTo("account/logout", true))" />
+                        </Authorized>
+                    </AuthorizeView>
+                    <RadzenAppearanceToggle />
+                </RadzenStack>
+            </RadzenColumn>
+        </RadzenRow>
+    </RadzenHeader>
+    <RadzenBody Expanded="@sidebarExpanded">
+        <RadzenRow class="rz-mx-auto rz-px-4 rz-pt-2 rz-pt-md-4 rz-pb-2" Style="max-width: 1600px;">
+            <RadzenColumn Size="12">
+                @Body
+            </RadzenColumn>
+        </RadzenRow>
+    </RadzenBody>
+    <RadzenSidebar @bind-Expanded="@sidebarExpanded">
+        <RadzenStack AlignItems="Radzen.AlignItems.Center" class="rz-py-4" Style="padding: var(--rz-panel-menu-item-padding); border-bottom: var(--rz-panel-menu-item-border);">
+            <RadzenImage Path="images/logo.png" style="width: 48px; height: 48px;" AlternateText="Logo"></RadzenImage>
+            <RadzenText Text="Quick HelpDesk" TextStyle="Radzen.Blazor.TextStyle.Subtitle1" class="rz-mb-0" style="color: var(--rz-sidebar-color);" />
+        </RadzenStack>
+        <RadzenPanelMenu>
+            <RadzenPanelMenuItem Text="Dashboard" Icon="dashboard" Path="" />
+            <RadzenPanelMenuItem Text="Tickets" Icon="confirmation_number" Path="tickets" />
+            <RadzenPanelMenuItem Text="@($"Ticket-Vorschläge{(pendingSuggestions > 0 ? $" ({pendingSuggestions})" : "")}")" Icon="move_to_inbox" Path="suggestions" />
+            <RadzenPanelMenuItem Text="Firmen" Icon="business" Path="companies" />
+            <RadzenPanelMenuItem Text="Ansprechpartner" Icon="contacts" Path="contacts" />
+            <RadzenPanelMenuItem Text="Anrufe" Icon="call" Path="calls" />
+            <RadzenPanelMenuItem Text="Wissensdatenbank" Icon="menu_book" Path="knowledge" />
+            <RadzenPanelMenuItem Text="Import" Icon="upload_file" Path="import" />
+            <AuthorizeView Roles="Admin">
+                <RadzenPanelMenuItem Text="Benutzer" Icon="group" Path="users" />
+                <RadzenPanelMenuItem Text="Einstellungen" Icon="settings" Path="settings" />
+            </AuthorizeView>
+        </RadzenPanelMenu>
+    </RadzenSidebar>
+</RadzenLayout>
+
+<RadzenPopup @ref="popup" Lazy="false" Style="width:380px;max-height:480px;overflow:auto" class="rz-shadow-6 rz-border-radius-2 rz-p-2 rz-background-color-base-background-color">
+    <RadzenStack Gap="0.25rem" Style="background:var(--rz-base-background-color)">
+        <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center">
+            <RadzenText TextStyle="TextStyle.Subtitle1" class="rz-mb-0">Benachrichtigungen</RadzenText>
+            <RadzenButton Text="Alle gelesen" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" Click="MarkAllRead" />
+        </RadzenStack>
+        @if (unread.Count == 0) { <RadzenText TextStyle="TextStyle.Body2">Keine neuen Benachrichtigungen.</RadzenText> }
+        @foreach (var n in unread)
+        {
+            <RadzenCard Variant="Variant.Outlined" class="rz-p-2" Style="cursor:pointer" @onclick="@(() => Open(n))">
+                <RadzenText TextStyle="TextStyle.Subtitle2" class="rz-mb-0">@n.Title</RadzenText>
+                <RadzenText TextStyle="TextStyle.Caption">@n.Message · @n.CreatedAt.ToString("g")</RadzenText>
+            </RadzenCard>
+        }
+    </RadzenStack>
+</RadzenPopup>
+
+@code {
+    [CascadingParameter] Task<AuthenticationState> AuthState { get; set; }
+    bool sidebarExpanded = true;
+    string? userId;
+    List<AppNotification> unread = new();
+    int pendingSuggestions;
+    RadzenPopup popup;
+    RadzenButton bell;
+
+    protected override async Task OnInitializedAsync()
+    {
+        userId = (await AuthState).User.UserId();
+        Events.NotificationCreated += OnNotification;
+        Events.DataChanged += OnData;
+        await Load();
+    }
+
+    async Task Load()
+    {
+        if (userId == null) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        unread = await db.Notifications.Where(n => n.UserId == userId && !n.IsRead).OrderByDescending(n => n.CreatedAt).Take(50).ToListAsync();
+        pendingSuggestions = await db.TicketSuggestions.CountAsync(s => s.Status == SuggestionStatus.Offen);
+    }
+
+    void OnNotification(AppNotification n)
+    {
+        if (n.UserId != userId) return;
+        InvokeAsync(async () =>
+        {
+            await Load();
+            Toast.Notify(new NotificationMessage { Severity = NotificationSeverity.Info, Summary = n.Title, Detail = n.Message, Duration = 8000,
+                Click = _ => { if (n.Link != null) Nav.NavigateTo(n.Link); } });
+            StateHasChanged();
+        });
+    }
+
+    void OnData() => InvokeAsync(async () => { await Load(); StateHasChanged(); });
+
+    async Task ShowNotifications(MouseEventArgs _) => await popup.ToggleAsync(bell.Element);
+
+    async Task Open(AppNotification n)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var e = await db.Notifications.FindAsync(n.Id);
+        if (e != null) { e.IsRead = true; await db.SaveChangesAsync(); }
+        await popup.CloseAsync();
+        await Load();
+        if (n.Link != null) Nav.NavigateTo(n.Link);
+    }
+
+    async Task MarkAllRead()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        await db.Notifications.Where(n => n.UserId == userId && !n.IsRead).ExecuteUpdateAsync(s => s.SetProperty(n => n.IsRead, true));
+        await Load();
+    }
+
+    public void Dispose()
+    {
+        Events.NotificationCreated -= OnNotification;
+        Events.DataChanged -= OnData;
+    }
+}

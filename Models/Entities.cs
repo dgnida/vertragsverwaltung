@@ -1,0 +1,226 @@
+using System.ComponentModel.DataAnnotations;
+using Microsoft.AspNetCore.Identity;
+
+namespace QuickHelpDesk.Models;
+
+public class ApplicationUser : IdentityUser
+{
+    public string? DisplayName { get; set; }
+    /// <summary>NFON-Nebenstelle des Mitarbeiters (Anrufzuordnung und Click-to-Call).</summary>
+    public string? PhoneExtension { get; set; }
+    public string Name => string.IsNullOrWhiteSpace(DisplayName) ? (UserName ?? "") : DisplayName!;
+}
+
+public class Company
+{
+    public int Id { get; set; }
+    [Required] public string Name { get; set; } = "";
+    /// <summary>E-Mail-Domänen, durch ; getrennt (z.B. "firma.de;firma.com").</summary>
+    public string? Domains { get; set; }
+    public string? Phone { get; set; }
+    public string? Street { get; set; }
+    public string? Zip { get; set; }
+    public string? City { get; set; }
+    public string? Website { get; set; }
+    public string? Notes { get; set; }
+    public string? PrimarySupportUserId { get; set; }
+    public ApplicationUser? PrimarySupportUser { get; set; }
+    public int? DefaultContactId { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
+    public List<Contact> Contacts { get; set; } = new();
+    public List<Ticket> Tickets { get; set; } = new();
+}
+
+public class Contact
+{
+    public int Id { get; set; }
+    public int CompanyId { get; set; }
+    public Company? Company { get; set; }
+    public string? Salutation { get; set; }
+    public string? FirstName { get; set; }
+    [Required] public string LastName { get; set; } = "";
+    public string? Email { get; set; }
+    public string? Phone { get; set; }
+    public string? Mobile { get; set; }
+    public string? Position { get; set; }
+    public string FullName => $"{FirstName} {LastName}".Trim();
+}
+
+public enum TicketStatus { Neu, InBearbeitung, Wartend, Erledigt, Geschlossen }
+public enum TicketPriority { Niedrig, Normal, Hoch, Kritisch }
+public enum TicketSource { Manuell, Email, Telefon, Import }
+
+public class Ticket
+{
+    public int Id { get; set; }
+    public string Number => $"T-{Id:00000}";
+    [Required] public string Title { get; set; } = "Support-Ticket";
+    public string? Description { get; set; }
+    public TicketStatus Status { get; set; } = TicketStatus.Neu;
+    public TicketPriority Priority { get; set; } = TicketPriority.Normal;
+    public TicketSource Source { get; set; } = TicketSource.Manuell;
+    public int? CompanyId { get; set; }
+    public Company? Company { get; set; }
+    public int? ContactId { get; set; }
+    public Contact? Contact { get; set; }
+    public string? AssignedUserId { get; set; }
+    public ApplicationUser? AssignedUser { get; set; }
+    public string? Category { get; set; }
+    public DateTime? DueDate { get; set; }
+    public DateTime? DueDateEnd { get; set; }
+    public double? TimeSpentHours { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
+    public DateTime? ClosedAt { get; set; }
+    public List<EmailMessage> Emails { get; set; } = new();
+    public List<TicketNote> Notes { get; set; } = new();
+    public bool IsOpen => Status != TicketStatus.Erledigt && Status != TicketStatus.Geschlossen;
+}
+
+public class TicketNote
+{
+    public int Id { get; set; }
+    public int TicketId { get; set; }
+    public string? UserId { get; set; }
+    public ApplicationUser? User { get; set; }
+    public string Text { get; set; } = "";
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
+}
+
+public enum MailDirection { Eingehend, Ausgehend }
+
+public class EmailMessage
+{
+    public int Id { get; set; }
+    public MailDirection Direction { get; set; }
+    public string? MessageId { get; set; }
+    public string? InReplyTo { get; set; }
+    public string? References { get; set; }
+    public string From { get; set; } = "";
+    public string? FromName { get; set; }
+    public string? To { get; set; }
+    public string? Cc { get; set; }
+    public string? Subject { get; set; }
+    public string? BodyHtml { get; set; }
+    public string? BodyText { get; set; }
+    public DateTime Date { get; set; } = DateTime.Now;
+    public int? TicketId { get; set; }
+    public Ticket? Ticket { get; set; }
+    public int? CompanyId { get; set; }
+    public Company? Company { get; set; }
+    public string? SentByUserId { get; set; }
+    public List<EmailAttachment> Attachments { get; set; } = new();
+}
+
+public class EmailAttachment
+{
+    public int Id { get; set; }
+    public int EmailMessageId { get; set; }
+    public string FileName { get; set; } = "";
+    public string ContentType { get; set; } = "application/octet-stream";
+    public byte[] Data { get; set; } = Array.Empty<byte>();
+}
+
+public enum SuggestionStatus { Offen, Angenommen, Abgelehnt }
+
+public class TicketSuggestion
+{
+    public int Id { get; set; }
+    public int EmailMessageId { get; set; }
+    public EmailMessage? EmailMessage { get; set; }
+    public SuggestionStatus Status { get; set; } = SuggestionStatus.Offen;
+    public int? CompanyId { get; set; }
+    public Company? Company { get; set; }
+    public int? ContactId { get; set; }
+    public Contact? Contact { get; set; }
+    public string? NewCompanyName { get; set; }
+    public string? NewCompanyDomain { get; set; }
+    public string? NewContactFirstName { get; set; }
+    public string? NewContactLastName { get; set; }
+    public string? NewContactEmail { get; set; }
+    public string? NewContactPhone { get; set; }
+    public string? SuggestedTitle { get; set; }
+    public string? NotifyUserId { get; set; }
+    public int? CreatedTicketId { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
+}
+
+public class KnowledgeArticle
+{
+    public int Id { get; set; }
+    [Required] public string Title { get; set; } = "";
+    public string? Category { get; set; }
+    public string? Keywords { get; set; }
+    public string? Subject { get; set; }
+    public string Body { get; set; } = "";
+    public DateTime UpdatedAt { get; set; } = DateTime.Now;
+}
+
+public class AppNotification
+{
+    public int Id { get; set; }
+    public string UserId { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string? Message { get; set; }
+    public string? Link { get; set; }
+    public bool IsRead { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
+}
+
+public class ChatMessage
+{
+    public int Id { get; set; }
+    public string FromUserId { get; set; } = "";
+    public string FromName { get; set; } = "";
+    /// <summary>null = an alle</summary>
+    public string? ToUserId { get; set; }
+    public string Text { get; set; } = "";
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
+}
+
+public class CallLog
+{
+    public int Id { get; set; }
+    public string CallerNumber { get; set; } = "";
+    public string? CalledNumber { get; set; }
+    public string? Extension { get; set; }
+    public string? UserId { get; set; }
+    public DateTime At { get; set; } = DateTime.Now;
+    public int? CompanyId { get; set; }
+    public Company? Company { get; set; }
+    public int? ContactId { get; set; }
+    public Contact? Contact { get; set; }
+    public int? TicketId { get; set; }
+}
+
+/// <summary>Einzeilige Konfiguration (Id = 1). Passwörter/Schlüssel per DataProtection verschlüsselt.</summary>
+public class AppSettings
+{
+    public int Id { get; set; } = 1;
+    // Versand-Konto (SMTP)
+    public string? SmtpHost { get; set; } = "smtp.exchange.ionos.eu";
+    public int SmtpPort { get; set; } = 587;
+    public string? SmtpUser { get; set; }
+    public string? SmtpPasswordEnc { get; set; }
+    public string? SenderAddress { get; set; }
+    public string? SenderName { get; set; } = "Technischer Support";
+    public string? Signature { get; set; }
+    // Überwachtes Konto (IMAP)
+    public bool ImapEnabled { get; set; }
+    public string? ImapHost { get; set; } = "imap.exchange.ionos.eu";
+    public int ImapPort { get; set; } = 993;
+    public string? ImapUser { get; set; }
+    public string? ImapPasswordEnc { get; set; }
+    public string? ImapFolder { get; set; } = "INBOX";
+    public int ImapPollMinutes { get; set; } = 2;
+    public DateTime? ImapLastPoll { get; set; }
+    public string? ImapLastError { get; set; }
+    // KI (Anthropic)
+    public string? AnthropicApiKeyEnc { get; set; }
+    public string? AnthropicModel { get; set; } = "claude-sonnet-5-5";
+    // NFON / Telefonie
+    public string? TelephonyWebhookToken { get; set; } = Guid.NewGuid().ToString("N");
+    public bool AutoCreateTicketFromCall { get; set; } = true;
+    /// <summary>{number}/{extension} werden ersetzt. http(s)… = serverseitiger GET, sonst Link (z.B. tel:{number}).</summary>
+    public string? ClickToCallTemplate { get; set; } = "tel:{number}";
+    public string? DefaultTicketTitle { get; set; } = "Support-Ticket";
+}

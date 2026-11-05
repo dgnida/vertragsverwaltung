@@ -1,0 +1,278 @@
+@page "/tickets/{Id:int}"
+@implements IDisposable
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject NavigationManager Nav
+@inject DialogService Dialog
+@inject NotificationService Toast
+@inject MailService Mail
+@inject AppEvents Events
+
+<PageTitle>@ticket?.Number</PageTitle>
+@if (ticket == null) { <RadzenProgressBarCircular ShowValue="false" Mode="ProgressBarMode.Indeterminate" /> return; }
+
+<DropZone OnFile="DropEml">
+<RadzenStack Gap="1rem">
+    <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" Wrap="FlexWrap.Wrap">
+        <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem">
+            <RadzenButton Icon="arrow_back" Variant="Variant.Text" Click="@(() => Nav.NavigateTo(ticket.CompanyId != null ? $"companies/{ticket.CompanyId}" : "tickets"))" />
+            <RadzenText TextStyle="TextStyle.H5" class="rz-mb-0">@ticket.Number</RadzenText>
+            <RadzenBadge Text="@ticket.Status.ToString()" BadgeStyle="@(ticket.IsOpen ? BadgeStyle.Info : BadgeStyle.Success)" />
+            @if (ticket.Company != null) { <RadzenLink Path="@($"companies/{ticket.CompanyId}")" Text="@ticket.Company.Name" /> }
+        </RadzenStack>
+        <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
+            <RadzenButton Icon="mail" Text="Neue E-Mail" ButtonStyle="ButtonStyle.Secondary" Click="@(() => Compose(null))" />
+            @if (ticket.IsOpen)
+            {
+                <RadzenButton Icon="check" Text="Erledigt" ButtonStyle="ButtonStyle.Success" Click="CloseTicket" />
+            }
+            <RadzenButton Icon="save" Text="Speichern" Click="@(() => Save())" />
+        </RadzenStack>
+    </RadzenStack>
+
+    <RadzenCard>
+        <RadzenRow Gap="1rem">
+            <RadzenColumn Size="12" SizeMD="6">
+                <RadzenFormField Text="Titel" Style="width:100%"><RadzenTextBox @bind-Value="ticket.Title" /></RadzenFormField>
+            </RadzenColumn>
+            <RadzenColumn Size="12" SizeMD="3">
+                <RadzenFormField Text="Firma" Style="width:100%">
+                    <RadzenDropDown TValue="int?" Data="companies" TextProperty="Name" ValueProperty="Id" @bind-Value="ticket.CompanyId"
+                                    AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" AllowClear="true" Change="CompanyChanged" />
+                </RadzenFormField>
+            </RadzenColumn>
+            <RadzenColumn Size="12" SizeMD="3">
+                <RadzenFormField Text="Ansprechpartner" Style="width:100%">
+                    <RadzenDropDown TValue="int?" Data="contacts" TextProperty="FullName" ValueProperty="Id" @bind-Value="ticket.ContactId" AllowClear="true" />
+                </RadzenFormField>
+            </RadzenColumn>
+            <RadzenColumn Size="12" SizeMD="3">
+                <RadzenFormField Text="Status" Style="width:100%">
+                    <RadzenDropDown TValue="TicketStatus" Data="Enum.GetValues<TicketStatus>()" @bind-Value="ticket.Status" />
+                </RadzenFormField>
+            </RadzenColumn>
+            <RadzenColumn Size="12" SizeMD="9">
+                @if (contact != null)
+                {
+                    <RadzenStack Orientation="Orientation.Horizontal" Gap="1rem" AlignItems="AlignItems.Center" class="rz-pt-4" Wrap="FlexWrap.Wrap">
+                        <RadzenText TextStyle="TextStyle.Body2" class="rz-mb-0"><b>@contact.FullName</b></RadzenText>
+                        @if (!string.IsNullOrEmpty(contact.Email)) { <RadzenLink Path="@($"mailto:{contact.Email}")" Text="@contact.Email" /> }
+                        <PhoneLink Number="@contact.Phone" />
+                        <PhoneLink Number="@contact.Mobile" />
+                    </RadzenStack>
+                }
+            </RadzenColumn>
+            <RadzenColumn Size="12">
+                <RadzenFormField Text="Beschreibung" Style="width:100%">
+                    <RadzenTextArea @bind-Value="ticket.Description" Rows="5" />
+                </RadzenFormField>
+            </RadzenColumn>
+        </RadzenRow>
+
+        <RadzenPanel AllowCollapse="true" Collapsed="true" class="rz-mt-2" Style="padding:0">
+            <HeaderTemplate><RadzenText TextStyle="TextStyle.Subtitle2" class="rz-mb-0"><RadzenIcon Icon="tune" /> Erweitert</RadzenText></HeaderTemplate>
+            <ChildContent>
+                <RadzenRow Gap="1rem" class="rz-mt-2">
+                    <RadzenColumn Size="12" SizeMD="3">
+                        <RadzenFormField Text="Priorität" Style="width:100%"><RadzenDropDown TValue="TicketPriority" Data="Enum.GetValues<TicketPriority>()" @bind-Value="ticket.Priority" /></RadzenFormField>
+                    </RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="3">
+                        <RadzenFormField Text="Kategorie" Style="width:100%"><RadzenAutoComplete @bind-Value="ticket.Category" Data="categories" /></RadzenFormField>
+                    </RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="3">
+                        <RadzenFormField Text="Bearbeiter" Style="width:100%"><RadzenDropDown TValue="string" Data="users" TextProperty="Name" ValueProperty="Id" @bind-Value="ticket.AssignedUserId" AllowClear="true" /></RadzenFormField>
+                    </RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="3">
+                        <RadzenFormField Text="Aufwand (h)" Style="width:100%"><RadzenNumeric TValue="double?" @bind-Value="ticket.TimeSpentHours" Step="0.25" /></RadzenFormField>
+                    </RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="3">
+                        <RadzenFormField Text="Termin von" Style="width:100%"><RadzenDatePicker TValue="DateTime?" @bind-Value="ticket.DueDate" ShowTime="true" DateFormat="dd.MM.yyyy HH:mm" /></RadzenFormField>
+                    </RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="3">
+                        <RadzenFormField Text="Termin bis" Style="width:100%"><RadzenDatePicker TValue="DateTime?" @bind-Value="ticket.DueDateEnd" ShowTime="true" DateFormat="dd.MM.yyyy HH:mm" /></RadzenFormField>
+                    </RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="6">
+                        <RadzenText TextStyle="TextStyle.Caption" class="rz-pt-4">Quelle: @ticket.Source · erstellt @ticket.CreatedAt.ToString("g") @(ticket.ClosedAt != null ? $"· erledigt {ticket.ClosedAt:g}" : "")</RadzenText>
+                    </RadzenColumn>
+                </RadzenRow>
+            </ChildContent>
+        </RadzenPanel>
+    </RadzenCard>
+
+    <RadzenRow Gap="1rem">
+        <RadzenColumn Size="12" SizeLG="8">
+            <RadzenCard>
+                <RadzenText TextStyle="TextStyle.H6">E-Mails (@ticket.Emails.Count)</RadzenText>
+                <RadzenText TextStyle="TextStyle.Caption">.eml-Dateien können auf diese Seite gezogen werden.</RadzenText>
+                @foreach (var e in ticket.Emails.OrderByDescending(x => x.Date))
+                {
+                    <RadzenCard Variant="Variant.Outlined" class="rz-mb-2 rz-p-3">
+                        <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Start">
+                            <div>
+                                <RadzenIcon Icon="@(e.Direction == MailDirection.Eingehend ? "call_received" : "call_made")" />
+                                <b>@(e.FromName ?? e.From)</b> → @e.To · @e.Date.ToString("g")
+                                <RadzenText TextStyle="TextStyle.Subtitle2" class="rz-mb-0">@e.Subject</RadzenText>
+                            </div>
+                            <RadzenStack Orientation="Orientation.Horizontal" Gap="0.25rem">
+                                <RadzenButton Icon="reply" Size="ButtonSize.Small" Text="Antworten" Click="@(() => Compose(e))" />
+                                <RadzenButton Icon="@(expanded.Contains(e.Id) ? "expand_less" : "expand_more")" Size="ButtonSize.Small" Variant="Variant.Text"
+                                              Click="@(() => { if (!expanded.Remove(e.Id)) expanded.Add(e.Id); })" />
+                            </RadzenStack>
+                        </RadzenStack>
+                        @if (e.Attachments.Count > 0)
+                        {
+                            <div class="rz-mt-1">
+                                @foreach (var a in e.Attachments)
+                                {
+                                    <RadzenLink Path="@($"api/attachments/{a.Id}")" Target="_blank" Text="@a.FileName" Icon="attach_file" class="rz-me-3" />
+                                }
+                            </div>
+                        }
+                        @if (expanded.Contains(e.Id))
+                        {
+                            <div class="qhd-mail-body rz-mt-2">
+                                @if (!string.IsNullOrEmpty(e.BodyHtml)) { @((MarkupString)SafeHtml(e.BodyHtml)) }
+                                else { <pre style="white-space:pre-wrap;font-family:inherit">@e.BodyText</pre> }
+                            </div>
+                        }
+                    </RadzenCard>
+                }
+            </RadzenCard>
+        </RadzenColumn>
+        <RadzenColumn Size="12" SizeLG="4">
+            <RadzenCard>
+                <RadzenText TextStyle="TextStyle.H6">Notizen</RadzenText>
+                <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
+                    <RadzenTextArea @bind-Value="noteText" Rows="2" Style="flex:1" Placeholder="Interne Notiz…" />
+                    <RadzenButton Icon="add" Click="AddNote" />
+                </RadzenStack>
+                @foreach (var n in ticket.Notes.OrderByDescending(n => n.CreatedAt))
+                {
+                    <div class="rz-mt-2">
+                        <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0">@n.User?.Name · @n.CreatedAt.ToString("g")</RadzenText>
+                        <RadzenText TextStyle="TextStyle.Body2" Style="white-space:pre-wrap">@n.Text</RadzenText>
+                    </div>
+                }
+            </RadzenCard>
+        </RadzenColumn>
+    </RadzenRow>
+</RadzenStack>
+</DropZone>
+
+@code {
+    [Parameter] public int Id { get; set; }
+    [CascadingParameter] Task<AuthenticationState> AuthState { get; set; }
+    Ticket? ticket;
+    Contact? contact => contacts.FirstOrDefault(c => c.Id == ticket?.ContactId);
+    List<Company> companies = new();
+    List<Contact> contacts = new();
+    List<ApplicationUser> users = new();
+    List<string> categories = new();
+    HashSet<int> expanded = new();
+    string? noteText, userId;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        userId = (await AuthState).User.UserId();
+        Events.DataChanged -= OnData; Events.DataChanged += OnData;
+        await Load();
+        var first = ticket?.Emails.OrderByDescending(e => e.Date).FirstOrDefault();
+        if (first != null) expanded.Add(first.Id);
+    }
+
+    async Task Load()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        ticket = await db.Tickets.Include(t => t.Company).Include(t => t.Emails).ThenInclude(e => e.Attachments)
+            .Include(t => t.Notes).ThenInclude(n => n.User).AsSplitQuery().FirstOrDefaultAsync(t => t.Id == Id);
+        if (ticket == null) { Nav.NavigateTo("not-found"); return; }
+        companies = await db.Companies.OrderBy(c => c.Name).ToListAsync();
+        users = await db.Users.OrderBy(u => u.DisplayName).ToListAsync();
+        categories = await db.Tickets.Where(t => t.Category != null).Select(t => t.Category!).Distinct().ToListAsync();
+        await LoadContacts(db);
+    }
+
+    async Task LoadContacts(ApplicationDbContext db) =>
+        contacts = ticket?.CompanyId == null ? new() : await db.Contacts.Where(c => c.CompanyId == ticket.CompanyId).OrderBy(c => c.LastName).ToListAsync();
+
+    async Task CompanyChanged()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        await LoadContacts(db);
+        var comp = companies.FirstOrDefault(c => c.Id == ticket!.CompanyId);
+        ticket!.ContactId = comp?.DefaultContactId ?? contacts.FirstOrDefault()?.Id;
+    }
+
+    async Task Save(bool toast = true)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var t = await db.Tickets.FindAsync(ticket!.Id);
+        t!.Title = ticket.Title; t.Description = ticket.Description; t.Status = ticket.Status; t.Priority = ticket.Priority;
+        t.CompanyId = ticket.CompanyId; t.ContactId = ticket.ContactId; t.AssignedUserId = ticket.AssignedUserId;
+        t.Category = ticket.Category; t.DueDate = ticket.DueDate; t.DueDateEnd = ticket.DueDateEnd; t.TimeSpentHours = ticket.TimeSpentHours;
+        t.ClosedAt = t.IsOpen ? null : (t.ClosedAt ?? DateTime.Now);
+        await db.SaveChangesAsync();
+        if (toast) Toast.Notify(NotificationSeverity.Success, "Gespeichert");
+        Events.RaiseData();
+    }
+
+    async Task CloseTicket() { ticket!.Status = TicketStatus.Erledigt; await Save(); }
+
+    async Task AddNote()
+    {
+        if (string.IsNullOrWhiteSpace(noteText)) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        db.TicketNotes.Add(new TicketNote { TicketId = Id, UserId = userId, Text = noteText.Trim() });
+        await db.SaveChangesAsync();
+        noteText = null;
+        await Load();
+    }
+
+    async Task Compose(EmailMessage? replyTo)
+    {
+        await Save(false);
+        var draft = new EmailDraft { TicketId = ticket!.Id, CompanyId = ticket.CompanyId, ReplyToEmailId = replyTo?.Id };
+        if (replyTo != null)
+        {
+            draft.To = replyTo.Direction == MailDirection.Eingehend ? replyTo.From : (replyTo.To ?? "");
+            var subj = replyTo.Subject ?? ticket.Title;
+            draft.Subject = subj.StartsWith("AW:", StringComparison.OrdinalIgnoreCase) || subj.StartsWith("RE:", StringComparison.OrdinalIgnoreCase) ? subj : "AW: " + subj;
+            var quote = !string.IsNullOrEmpty(replyTo.BodyHtml) ? SafeHtml(replyTo.BodyHtml) : System.Net.WebUtility.HtmlEncode(replyTo.BodyText ?? "").Replace("\n", "<br>");
+            draft.BodyHtml = $"<p><br></p><hr><p><small>Am {replyTo.Date:g} schrieb {System.Net.WebUtility.HtmlEncode(replyTo.FromName ?? replyTo.From)}:</small></p><blockquote>{quote}</blockquote>";
+        }
+        else
+        {
+            draft.To = contact?.Email ?? "";
+            draft.Subject = ticket.Title;
+        }
+        var request = replyTo ?? ticket.Emails.Where(e => e.Direction == MailDirection.Eingehend).OrderByDescending(e => e.Date).FirstOrDefault();
+        var signatureOnly = replyTo == null;
+        var result = await Dialog.OpenAsync<EmailComposer>(replyTo != null ? "Antworten" : "Neue E-Mail", new Dictionary<string, object?>
+        {
+            ["Draft"] = draft,
+            ["RequestText"] = request?.BodyText ?? ticket.Description,
+            ["RequestSubject"] = request?.Subject ?? ticket.Title,
+            ["ContactName"] = contact?.FullName
+        }, new DialogOptions { Width = "960px", Resizable = true, Draggable = true, CloseDialogOnOverlayClick = false });
+        if (result != null)
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var t = await db.Tickets.FindAsync(ticket.Id);
+            if (t!.Status == TicketStatus.Neu) { t.Status = TicketStatus.InBearbeitung; await db.SaveChangesAsync(); }
+            await Load();
+        }
+    }
+
+    async Task DropEml(DraftAttachment a)
+    {
+        if (!a.FileName.EndsWith(".eml", StringComparison.OrdinalIgnoreCase)) { Toast.Notify(NotificationSeverity.Warning, "Nur .eml-Dateien können importiert werden", a.FileName); return; }
+        var e = await Mail.ImportEmlAsync(new MemoryStream(a.Data), ticket!.CompanyId, ticket.Id);
+        Toast.Notify(e != null ? NotificationSeverity.Success : NotificationSeverity.Info, e != null ? "E-Mail importiert" : "E-Mail bereits vorhanden", a.FileName);
+        await Load();
+    }
+
+    static string SafeHtml(string html) =>
+        System.Text.RegularExpressions.Regex.Replace(html, @"<(script|style|iframe|object|embed)[\s\S]*?</\1>|\son\w+\s*=\s*(""[^""]*""|'[^']*'|[^\s>]+)", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    void OnData() => InvokeAsync(async () => { /* nur E-Mails/Notizen nachladen ist hier ausreichend */ });
+    public void Dispose() => Events.DataChanged -= OnData;
+}

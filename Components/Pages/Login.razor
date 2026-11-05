@@ -1,0 +1,36 @@
+@page "/login"
+@layout NotFoundLayout
+@attribute [AllowAnonymous]
+
+<PageTitle>Anmelden</PageTitle>
+<RadzenStack AlignItems="AlignItems.Center" JustifyContent="JustifyContent.Center" Style="min-height:100vh">
+    <RadzenCard Style="width:380px" class="rz-p-8">
+        <RadzenStack AlignItems="AlignItems.Center" class="rz-mb-4">
+            <RadzenImage Path="images/logo-login.png" Style="height:64px" AlternateText="Logo" />
+            <RadzenText TextStyle="TextStyle.H5">Quick HelpDesk</RadzenText>
+        </RadzenStack>
+        @if (!string.IsNullOrEmpty(Error))
+        {
+            <RadzenAlert AlertStyle="AlertStyle.Danger" AllowClose="false" Variant="Variant.Flat" Shade="Shade.Lighter">
+                @(Error == "locked" ? "Konto vorübergehend gesperrt." : "Benutzername oder Passwort falsch.")
+            </RadzenAlert>
+        }
+        <form method="post" action="account/login">
+            <input type="hidden" name="redirectUrl" value="@RedirectUrl" />
+            <RadzenStack Gap="1rem">
+                <RadzenFormField Text="Benutzername" Style="width:100%">
+                    <RadzenTextBox Name="username" autocomplete="username" />
+                </RadzenFormField>
+                <RadzenFormField Text="Passwort" Style="width:100%">
+                    <RadzenPassword Name="password" autocomplete="current-password" />
+                </RadzenFormField>
+                <RadzenButton ButtonType="ButtonType.Submit" Text="Anmelden" Style="width:100%" />
+            </RadzenStack>
+        </form>
+    </RadzenCard>
+</RadzenStack>
+
+@code {
+    [SupplyParameterFromQuery] public string? Error { get; set; }
+    [SupplyParameterFromQuery] public string? RedirectUrl { get; set; }
+}

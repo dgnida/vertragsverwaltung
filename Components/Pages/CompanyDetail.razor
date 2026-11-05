@@ -1,0 +1,197 @@
+@page "/companies/{Id:int}"
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject NavigationManager Nav
+@inject DialogService Dialog
+@inject NotificationService Toast
+@inject TicketService TicketSvc
+@inject MailService Mail
+@inject ImportService Importer
+
+<PageTitle>@company?.Name</PageTitle>
+@if (company == null) { <RadzenProgressBarCircular ShowValue="false" Mode="ProgressBarMode.Indeterminate" /> return; }
+
+<DropZone OnFile="Dropped">
+<RadzenStack Gap="1rem">
+    <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" Wrap="FlexWrap.Wrap">
+        <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem">
+            <RadzenButton Icon="arrow_back" Variant="Variant.Text" Click="@(() => Nav.NavigateTo("companies"))" />
+            <RadzenText TextStyle="TextStyle.H4" class="rz-mb-0">@company.Name</RadzenText>
+            <RadzenButton Icon="edit" Variant="Variant.Text" Click="Edit" title="Bearbeiten" />
+        </RadzenStack>
+        <RadzenButton Icon="add_circle" Text="Neues Ticket" Size="ButtonSize.Large" Click="@(() => QuickTicket(null))" />
+    </RadzenStack>
+
+    <RadzenCard>
+        <RadzenRow Gap="1rem">
+            <RadzenColumn Size="12" SizeMD="4">
+                <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0">Adresse</RadzenText>
+                <RadzenText TextStyle="TextStyle.Body2">@company.Street<br />@company.Zip @company.City</RadzenText>
+            </RadzenColumn>
+            <RadzenColumn Size="12" SizeMD="4">
+                <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0">Telefon / Web / Domänen</RadzenText>
+                <PhoneLink Number="@company.Phone" /><br />
+                @if (!string.IsNullOrEmpty(company.Website)) { <RadzenLink Path="@(company.Website.StartsWith("http") ? company.Website : "https://" + company.Website)" Target="_blank" Text="@company.Website" /><br /> }
+                <RadzenText TextStyle="TextStyle.Caption">@company.Domains</RadzenText>
+            </RadzenColumn>
+            <RadzenColumn Size="12" SizeMD="4">
+                <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0">Vorrangiger Support</RadzenText>
+                <RadzenText TextStyle="TextStyle.Body2">@(company.PrimarySupportUser?.Name ?? "—")</RadzenText>
+                @if (!string.IsNullOrEmpty(company.Notes)) { <RadzenText TextStyle="TextStyle.Caption" Style="white-space:pre-wrap">@company.Notes</RadzenText> }
+            </RadzenColumn>
+        </RadzenRow>
+    </RadzenCard>
+
+    <RadzenCard>
+        <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center">
+            <RadzenText TextStyle="TextStyle.H6" class="rz-mb-0">Ansprechpartner</RadzenText>
+            <RadzenButton Icon="person_add" Text="Ansprechpartner" Size="ButtonSize.Small" Variant="Variant.Outlined" Click="@(() => EditContact(null))" />
+        </RadzenStack>
+        <RadzenDataGrid Data="company.Contacts" TItem="Contact" Density="Density.Compact" AllowSorting="true" class="rz-mt-2">
+            <Columns>
+                <RadzenDataGridColumn Title="" Width="48px" Sortable="false">
+                    <Template>@if (company.DefaultContactId == context.Id) { <RadzenIcon Icon="star" IconColor="@Colors.Warning" title="Standard-Ansprechpartner" /> }</Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="LastName" Title="Name"><Template>@context.Salutation @context.FullName</Template></RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="Position" Title="Position" />
+                <RadzenDataGridColumn Property="Email" Title="E-Mail"><Template><RadzenLink Path="@($"mailto:{context.Email}")" Text="@context.Email" /></Template></RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="Phone" Title="Telefon"><Template><PhoneLink Number="@context.Phone" /></Template></RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="Mobile" Title="Mobil"><Template><PhoneLink Number="@context.Mobile" /></Template></RadzenDataGridColumn>
+                <RadzenDataGridColumn Title="" Width="160px" Sortable="false" TextAlign="TextAlign.End">
+                    <Template>
+                        <RadzenButton Icon="confirmation_number" Size="ButtonSize.ExtraSmall" title="Ticket für diesen Ansprechpartner" Click="@(() => QuickTicket(context.Id))" />
+                        <RadzenButton Icon="star" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" title="Als Standard setzen" Click="@(() => SetDefault(context))" />
+                        <RadzenButton Icon="edit" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" Click="@(() => EditContact(context.Id))" />
+                        <RadzenButton Icon="delete" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" ButtonStyle="ButtonStyle.Danger" Click="@(() => DeleteContact(context))" />
+                    </Template>
+                </RadzenDataGridColumn>
+            </Columns>
+        </RadzenDataGrid>
+    </RadzenCard>
+
+    <RadzenCard>
+        <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center">
+            <RadzenText TextStyle="TextStyle.H6" class="rz-mb-0">Tickets</RadzenText>
+            <RadzenSwitch @bind-Value="showClosed" />
+        </RadzenStack>
+        <RadzenDataGrid Data="@(company.Tickets.Where(t => showClosed || t.IsOpen).OrderByDescending(t => t.Id))" TItem="Ticket" Density="Density.Compact" AllowPaging="true" PageSize="10"
+                        RowClick="@(a => Nav.NavigateTo($"tickets/{a.Data.Id}"))" Style="cursor:pointer" class="rz-mt-2">
+            <Columns>
+                <RadzenDataGridColumn Property="Id" Title="Nr." Width="100px"><Template>@context.Number</Template></RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="Title" Title="Titel" />
+                <RadzenDataGridColumn Property="Contact.LastName" Title="Ansprechpartner"><Template>@context.Contact?.FullName</Template></RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="Status" Title="Status" Width="130px" />
+                <RadzenDataGridColumn Property="DueDate" Title="Termin" FormatString="{0:g}" Width="140px" />
+                <RadzenDataGridColumn Property="CreatedAt" Title="Erstellt" FormatString="{0:g}" Width="140px" />
+            </Columns>
+        </RadzenDataGrid>
+    </RadzenCard>
+
+    @if (looseMails.Count > 0)
+    {
+        <RadzenCard>
+            <RadzenText TextStyle="TextStyle.H6">E-Mails ohne Ticket</RadzenText>
+            <RadzenDataGrid Data="looseMails" TItem="EmailMessage" Density="Density.Compact">
+                <Columns>
+                    <RadzenDataGridColumn Property="Date" Title="Datum" FormatString="{0:g}" Width="140px" />
+                    <RadzenDataGridColumn Property="From" Title="Von" />
+                    <RadzenDataGridColumn Property="Subject" Title="Betreff" />
+                    <RadzenDataGridColumn Title="" Width="140px"><Template><RadzenButton Text="→ Ticket" Size="ButtonSize.ExtraSmall" Click="@(() => MailToTicket(context))" /></Template></RadzenDataGridColumn>
+                </Columns>
+            </RadzenDataGrid>
+        </RadzenCard>
+    }
+    <RadzenText TextStyle="TextStyle.Caption">Tipp: .eml-Dateien (E-Mails) oder eine Ansprechpartner-CSV einfach auf diese Seite ziehen.</RadzenText>
+</RadzenStack>
+</DropZone>
+
+@code {
+    [Parameter] public int Id { get; set; }
+    [CascadingParameter] Task<AuthenticationState> AuthState { get; set; }
+    Company? company;
+    List<EmailMessage> looseMails = new();
+    bool showClosed;
+    string? userId;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        userId = (await AuthState).User.UserId();
+        await Load();
+    }
+
+    async Task Load()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        company = await db.Companies.Include(c => c.Contacts.OrderBy(x => x.LastName)).Include(c => c.PrimarySupportUser)
+            .Include(c => c.Tickets).ThenInclude(t => t.Contact).AsSplitQuery().FirstOrDefaultAsync(c => c.Id == Id);
+        if (company == null) { Nav.NavigateTo("not-found"); return; }
+        looseMails = await db.Emails.Where(e => e.CompanyId == Id && e.TicketId == null).OrderByDescending(e => e.Date).Take(50).ToListAsync();
+    }
+
+    async Task QuickTicket(int? contactId)
+    {
+        var t = await TicketSvc.CreateQuickAsync(Id, contactId, userId);
+        Nav.NavigateTo($"tickets/{t.Id}");
+    }
+
+    async Task Edit()
+    {
+        if (await Dialog.OpenAsync<CompanyEditDialog>("Firma bearbeiten", new() { ["CompanyId"] = (int?)Id }, new DialogOptions { Width = "760px" }) != null) await Load();
+    }
+
+    async Task EditContact(int? contactId)
+    {
+        if (await Dialog.OpenAsync<ContactEditDialog>(contactId == null ? "Neuer Ansprechpartner" : "Ansprechpartner",
+            new() { ["ContactId"] = contactId, ["CompanyId"] = (int?)Id }, new DialogOptions { Width = "640px" }) != null) await Load();
+    }
+
+    async Task SetDefault(Contact c)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var comp = await db.Companies.FindAsync(Id);
+        comp!.DefaultContactId = c.Id;
+        await db.SaveChangesAsync();
+        await Load();
+    }
+
+    async Task DeleteContact(Contact c)
+    {
+        if (await Dialog.Confirm($"{c.FullName} löschen?", "Löschen", new ConfirmOptions { OkButtonText = "Löschen", CancelButtonText = "Abbrechen" }) != true) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        db.Contacts.Remove((await db.Contacts.FindAsync(c.Id))!);
+        var comp = await db.Companies.FindAsync(Id);
+        if (comp!.DefaultContactId == c.Id) comp.DefaultContactId = null;
+        await db.SaveChangesAsync();
+        await Load();
+    }
+
+    async Task MailToTicket(EmailMessage e)
+    {
+        var match = company!.Contacts.FirstOrDefault(c => string.Equals(c.Email, e.From, StringComparison.OrdinalIgnoreCase));
+        var t = await TicketSvc.CreateQuickAsync(Id, match?.Id, userId, TicketSource.Email, e.Subject, e.BodyText);
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var m = await db.Emails.FindAsync(e.Id);
+        m!.TicketId = t.Id;
+        await db.SaveChangesAsync();
+        Nav.NavigateTo($"tickets/{t.Id}");
+    }
+
+    async Task Dropped(DraftAttachment a)
+    {
+        try
+        {
+            if (a.FileName.EndsWith(".eml", StringComparison.OrdinalIgnoreCase))
+            {
+                var e = await Mail.ImportEmlAsync(new MemoryStream(a.Data), Id, null);
+                Toast.Notify(e != null ? NotificationSeverity.Success : NotificationSeverity.Info, e != null ? "E-Mail importiert" : "E-Mail bereits vorhanden", a.FileName);
+            }
+            else if (a.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+            {
+                var r = await Importer.ImportContactsAsync(System.Text.Encoding.UTF8.GetString(a.Data), Id);
+                Toast.Notify(NotificationSeverity.Success, "Ansprechpartner importiert", $"{r.Created} neu, {r.Updated} aktualisiert, {r.Skipped} übersprungen");
+            }
+            else Toast.Notify(NotificationSeverity.Warning, "Dateityp nicht unterstützt", "Bitte .eml oder .csv verwenden (Outlook: E-Mail zuerst als .eml speichern).");
+            await Load();
+        }
+        catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "Import fehlgeschlagen", ex.Message); }
+    }
+}

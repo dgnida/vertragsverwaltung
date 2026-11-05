@@ -1,0 +1,259 @@
+using System.Text.RegularExpressions;
+using MailKit;
+using MailKit.Net.Imap;
+using MailKit.Net.Smtp;
+using MailKit.Search;
+using MailKit.Security;
+using Microsoft.EntityFrameworkCore;
+using MimeKit;
+using QuickHelpDesk.Data;
+using QuickHelpDesk.Models;
+
+namespace QuickHelpDesk.Services;
+
+public class DraftAttachment
+{
+    public string FileName { get; set; } = "";
+    public string ContentType { get; set; } = "application/octet-stream";
+    public byte[] Data { get; set; } = Array.Empty<byte>();
+}
+
+public class EmailDraft
+{
+    public string To { get; set; } = "";
+    public string? Cc { get; set; }
+    public string Subject { get; set; } = "";
+    public string BodyHtml { get; set; } = "";
+    public int? TicketId { get; set; }
+    public int? CompanyId { get; set; }
+    public int? ReplyToEmailId { get; set; }
+    public List<DraftAttachment> Attachments { get; set; } = new();
+}
+
+public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, SettingsService settings,
+    MatchingService matcher, NotificationHub notify, AppEvents events, ILogger<MailService> log)
+{
+    public static string TicketTag(int ticketId) => $"[T-{ticketId:00000}]";
+
+    public async Task<EmailMessage> SendAsync(EmailDraft d, string? userId)
+    {
+        var s = await settings.GetAsync();
+        if (string.IsNullOrEmpty(s.SmtpHost) || string.IsNullOrEmpty(s.SenderAddress))
+            throw new InvalidOperationException("Kein Versandkonto konfiguriert (Einstellungen).");
+
+        await using var db = await dbf.CreateDbContextAsync();
+        var msg = new MimeMessage();
+        msg.From.Add(new MailboxAddress(s.SenderName ?? s.SenderAddress, s.SenderAddress));
+        msg.To.AddRange(InternetAddressList.Parse(d.To.Replace(';', ',')));
+        if (!string.IsNullOrWhiteSpace(d.Cc)) msg.Cc.AddRange(InternetAddressList.Parse(d.Cc.Replace(';', ',')));
+
+        var subject = d.Subject;
+        if (d.TicketId.HasValue && !subject.Contains(TicketTag(d.TicketId.Value))) subject = $"{subject} {TicketTag(d.TicketId.Value)}";
+        msg.Subject = subject;
+
+        if (d.ReplyToEmailId.HasValue)
+        {
+            var orig = await db.Emails.FindAsync(d.ReplyToEmailId.Value);
+            if (orig?.MessageId != null)
+            {
+                msg.InReplyTo = orig.MessageId;
+                foreach (var r in (orig.References ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries)) msg.References.Add(r);
+                msg.References.Add(orig.MessageId);
+            }
+        }
+
+        var builder = new BodyBuilder { HtmlBody = d.BodyHtml, TextBody = HtmlToText(d.BodyHtml) };
+        foreach (var a in d.Attachments) builder.Attachments.Add(a.FileName, a.Data, ContentType.Parse(a.ContentType));
+        msg.Body = builder.ToMessageBody();
+        msg.MessageId = MimeKit.Utils.MimeUtils.GenerateMessageId(s.SenderAddress.Split('@').Last());
+
+        using (var smtp = new SmtpClient())
+        {
+            await smtp.ConnectAsync(s.SmtpHost, s.SmtpPort, s.SmtpPort == 465 ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls);
+            await smtp.AuthenticateAsync(s.SmtpUser ?? s.SenderAddress, settings.Unprotect(s.SmtpPasswordEnc) ?? "");
+            await smtp.SendAsync(msg);
+            await smtp.DisconnectAsync(true);
+        }
+
+        var e = new EmailMessage
+        {
+            Direction = MailDirection.Ausgehend, MessageId = msg.MessageId, InReplyTo = msg.InReplyTo,
+            References = string.Join(' ', msg.References), From = s.SenderAddress, FromName = s.SenderName,
+            To = d.To, Cc = d.Cc, Subject = subject, BodyHtml = d.BodyHtml, BodyText = builder.TextBody,
+            Date = DateTime.Now, TicketId = d.TicketId, CompanyId = d.CompanyId, SentByUserId = userId,
+            Attachments = d.Attachments.Select(a => new EmailAttachment { FileName = a.FileName, ContentType = a.ContentType, Data = a.Data }).ToList()
+        };
+        db.Emails.Add(e);
+        await db.SaveChangesAsync();
+        events.RaiseData();
+        return e;
+    }
+
+    public async Task TestSmtpAsync(AppSettings s, string? password)
+    {
+        using var smtp = new SmtpClient();
+        await smtp.ConnectAsync(s.SmtpHost, s.SmtpPort, s.SmtpPort == 465 ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls);
+        await smtp.AuthenticateAsync(s.SmtpUser ?? s.SenderAddress, password ?? "");
+        await smtp.DisconnectAsync(true);
+    }
+
+    public async Task TestImapAsync(AppSettings s, string? password)
+    {
+        using var imap = new ImapClient();
+        await imap.ConnectAsync(s.ImapHost, s.ImapPort, SecureSocketOptions.Auto);
+        await imap.AuthenticateAsync(s.ImapUser, password ?? "");
+        await imap.DisconnectAsync(true);
+    }
+
+    /// <summary>Holt ungelesene Mails aus dem überwachten Postfach.</summary>
+    public async Task<int> PollAsync(CancellationToken ct = default)
+    {
+        var s = await settings.GetAsync();
+        if (!s.ImapEnabled || string.IsNullOrEmpty(s.ImapHost) || string.IsNullOrEmpty(s.ImapUser)) return 0;
+        int count = 0;
+        try
+        {
+            using var imap = new ImapClient();
+            await imap.ConnectAsync(s.ImapHost, s.ImapPort, SecureSocketOptions.Auto, ct);
+            await imap.AuthenticateAsync(s.ImapUser, settings.Unprotect(s.ImapPasswordEnc) ?? "", ct);
+            var folder = string.IsNullOrEmpty(s.ImapFolder) || s.ImapFolder == "INBOX" ? imap.Inbox : await imap.GetFolderAsync(s.ImapFolder, ct);
+            await folder.OpenAsync(FolderAccess.ReadWrite, ct);
+            foreach (var uid in await folder.SearchAsync(SearchQuery.NotSeen, ct))
+            {
+                var m = await folder.GetMessageAsync(uid, ct);
+                await ProcessIncomingAsync(m, null);
+                await folder.AddFlagsAsync(uid, MessageFlags.Seen, true, ct);
+                count++;
+            }
+            await imap.DisconnectAsync(true, ct);
+            s.ImapLastError = null;
+        }
+        catch (Exception ex)
+        {
+            log.LogError(ex, "IMAP-Abruf fehlgeschlagen");
+            s.ImapLastError = ex.Message;
+        }
+        s.ImapLastPoll = DateTime.Now;
+        await settings.SaveAsync(s);
+        return count;
+    }
+
+    /// <summary>Import einer .eml-Datei (z.B. per Drag &amp; Drop auf eine Firma oder ein Ticket).</summary>
+    public async Task<EmailMessage?> ImportEmlAsync(Stream eml, int? companyId, int? ticketId)
+    {
+        var m = await MimeMessage.LoadAsync(eml);
+        return await ProcessIncomingAsync(m, companyId, ticketId, createSuggestion: false);
+    }
+
+    public async Task<EmailMessage?> ProcessIncomingAsync(MimeMessage m, int? forcedCompanyId, int? forcedTicketId = null, bool createSuggestion = true)
+    {
+        await using var db = await dbf.CreateDbContextAsync();
+        if (!string.IsNullOrEmpty(m.MessageId) && await db.Emails.AnyAsync(x => x.MessageId == m.MessageId)) return null;
+
+        var from = m.From.Mailboxes.FirstOrDefault();
+        var e = new EmailMessage
+        {
+            Direction = MailDirection.Eingehend, MessageId = m.MessageId, InReplyTo = m.InReplyTo,
+            References = string.Join(' ', m.References), From = from?.Address ?? "", FromName = from?.Name,
+            To = string.Join(", ", m.To.Mailboxes.Select(x => x.Address)), Cc = string.Join(", ", m.Cc.Mailboxes.Select(x => x.Address)),
+            Subject = m.Subject, BodyHtml = m.HtmlBody, BodyText = m.TextBody ?? HtmlToText(m.HtmlBody),
+            Date = m.Date == DateTimeOffset.MinValue ? DateTime.Now : m.Date.LocalDateTime
+        };
+        foreach (var part in m.Attachments.OfType<MimePart>())
+        {
+            using var ms = new MemoryStream();
+            await part.Content.DecodeToAsync(ms);
+            e.Attachments.Add(new EmailAttachment { FileName = part.FileName ?? "anhang", ContentType = part.ContentType.MimeType, Data = ms.ToArray() });
+        }
+
+        // Thread-Zuordnung zu bestehendem Ticket
+        int? ticketId = forcedTicketId;
+        if (ticketId == null)
+        {
+            var refs = m.References.Append(m.InReplyTo).Where(x => !string.IsNullOrEmpty(x)).ToList();
+            if (refs.Count > 0)
+                ticketId = await db.Emails.Where(x => x.TicketId != null && refs.Contains(x.MessageId!)).Select(x => x.TicketId).FirstOrDefaultAsync();
+            if (ticketId == null)
+            {
+                var tm = TagRegex().Match(m.Subject ?? "");
+                if (tm.Success && int.TryParse(tm.Groups[1].Value, out var tid) && await db.Tickets.AnyAsync(t => t.Id == tid)) ticketId = tid;
+            }
+        }
+
+        var match = await matcher.MatchEmailAsync(e.From);
+        e.CompanyId = forcedCompanyId ?? match.Company?.Id;
+        e.TicketId = ticketId;
+        db.Emails.Add(e);
+        await db.SaveChangesAsync();
+
+        if (ticketId != null)
+        {
+            var t = await db.Tickets.FindAsync(ticketId);
+            if (t != null)
+            {
+                if (!t.IsOpen) t.Status = TicketStatus.InBearbeitung;
+                if (t.Status == TicketStatus.Wartend) t.Status = TicketStatus.InBearbeitung;
+                await db.SaveChangesAsync();
+                await notify.NotifyPrimaryOrAllAsync(t.AssignedUserId, $"Neue Antwort zu {t.Number}", e.Subject, $"tickets/{t.Id}");
+            }
+        }
+        else if (createSuggestion)
+        {
+            var sug = new TicketSuggestion { EmailMessageId = e.Id, SuggestedTitle = e.Subject, CompanyId = match.Company?.Id, ContactId = match.Contact?.Id };
+            if (match.Contact == null)
+            {
+                var (first, last) = MatchingService.GuessPersonName(e.FromName, e.From);
+                sug.NewContactFirstName = first; sug.NewContactLastName = last; sug.NewContactEmail = e.From;
+                sug.NewContactPhone = MatchingService.ExtractPhone(e.BodyText);
+            }
+            if (match.Company == null && !MatchingService.IsFreeMail(e.From))
+            {
+                var dom = MatchingService.Domain(e.From);
+                sug.NewCompanyDomain = dom;
+                sug.NewCompanyName = MatchingService.GuessCompanyName(dom);
+            }
+            string? notifyUser = null;
+            if (match.Company != null) notifyUser = (await db.Companies.FindAsync(match.Company.Id))?.PrimarySupportUserId;
+            sug.NotifyUserId = notifyUser;
+            db.TicketSuggestions.Add(sug);
+            await db.SaveChangesAsync();
+            await notify.NotifyPrimaryOrAllAsync(notifyUser, "Neuer Ticket-Vorschlag", $"{e.FromName ?? e.From}: {e.Subject}", "suggestions");
+        }
+        events.RaiseData();
+        return e;
+    }
+
+    public static string HtmlToText(string? html)
+    {
+        if (string.IsNullOrEmpty(html)) return "";
+        var t = Regex.Replace(html, @"<(br|/p|/div|/li|/tr)[^>]*>", "\n", RegexOptions.IgnoreCase);
+        t = Regex.Replace(t, "<style.*?</style>|<script.*?</script>", "", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+        t = Regex.Replace(t, "<[^>]+>", "");
+        t = System.Net.WebUtility.HtmlDecode(t);
+        return Regex.Replace(t, @"\n{3,}", "\n\n").Trim();
+    }
+
+    [GeneratedRegex(@"\[T-(\d+)\]")]
+    private static partial Regex TagRegex();
+}
+
+public class MailPollingService(IServiceProvider sp, ILogger<MailPollingService> log) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(10), ct);
+        while (!ct.IsCancellationRequested)
+        {
+            int minutes = 2;
+            try
+            {
+                using var scope = sp.CreateScope();
+                var s = await scope.ServiceProvider.GetRequiredService<SettingsService>().GetAsync();
+                minutes = Math.Max(1, s.ImapPollMinutes);
+                await scope.ServiceProvider.GetRequiredService<MailService>().PollAsync(ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogError(ex, "Mail-Polling"); }
+            await Task.Delay(TimeSpan.FromMinutes(minutes), ct);
+        }
+    }
+}

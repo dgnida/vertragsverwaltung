@@ -1,0 +1,50 @@
+@page "/companies"
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject NavigationManager Nav
+@inject DialogService Dialog
+
+<PageTitle>Firmen</PageTitle>
+<RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" class="rz-mb-2">
+    <RadzenText TextStyle="TextStyle.H4" class="rz-mb-0">Firmen</RadzenText>
+    <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
+        <RadzenTextBox @bind-Value="search" @oninput="@(e => { search = e.Value?.ToString(); })" Placeholder="Suchen…" Style="width:240px" />
+        <RadzenButton Icon="add" Text="Neue Firma" Click="New" />
+    </RadzenStack>
+</RadzenStack>
+
+<RadzenDataGrid Data="Filtered" TItem="Row" AllowSorting="true" AllowPaging="true" PageSize="25" Density="Density.Compact"
+                RowClick="@(a => Nav.NavigateTo($"companies/{a.Data.Id}"))" Style="cursor:pointer">
+    <Columns>
+        <RadzenDataGridColumn Property="Name" Title="Name" />
+        <RadzenDataGridColumn Property="City" Title="Ort" Width="160px" />
+        <RadzenDataGridColumn Property="Domains" Title="Domänen" />
+        <RadzenDataGridColumn Property="Phone" Title="Telefon" Width="160px" />
+        <RadzenDataGridColumn Property="Support" Title="Support" Width="150px" />
+        <RadzenDataGridColumn Property="Contacts" Title="AP" Width="70px" />
+        <RadzenDataGridColumn Property="OpenTickets" Title="Offen" Width="80px" />
+    </Columns>
+</RadzenDataGrid>
+
+@code {
+    record Row(int Id, string Name, string? City, string? Domains, string? Phone, string? Support, int Contacts, int OpenTickets);
+    List<Row> rows = new();
+    string? search;
+    IEnumerable<Row> Filtered => string.IsNullOrWhiteSpace(search) ? rows
+        : rows.Where(r => $"{r.Name} {r.City} {r.Domains} {r.Phone}".Contains(search, StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    async Task Load()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        rows = await db.Companies.OrderBy(c => c.Name).Select(c => new Row(c.Id, c.Name, c.City, c.Domains, c.Phone,
+            c.PrimarySupportUser != null ? c.PrimarySupportUser.DisplayName : null, c.Contacts.Count,
+            c.Tickets.Count(t => t.Status != TicketStatus.Erledigt && t.Status != TicketStatus.Geschlossen))).ToListAsync();
+    }
+
+    async Task New()
+    {
+        var r = await Dialog.OpenAsync<CompanyEditDialog>("Neue Firma", null, new DialogOptions { Width = "760px" });
+        if (r is Company c) Nav.NavigateTo($"companies/{c.Id}");
+    }
+}

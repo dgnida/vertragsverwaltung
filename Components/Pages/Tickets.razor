@@ -1,0 +1,64 @@
+@page "/tickets"
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject NavigationManager Nav
+@inject TicketService TicketSvc
+
+<PageTitle>Tickets</PageTitle>
+<RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" class="rz-mb-2">
+    <RadzenText TextStyle="TextStyle.H4" class="rz-mb-0">Tickets</RadzenText>
+    <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" AlignItems="AlignItems.Center">
+        <RadzenSelectBar TValue="int" @bind-Value="filter" Change="@(_ => Load())" Size="ButtonSize.Small">
+            <Items>
+                <RadzenSelectBarItem Text="Offen" Value="0" />
+                <RadzenSelectBarItem Text="Meine" Value="1" />
+                <RadzenSelectBarItem Text="Alle" Value="2" />
+            </Items>
+        </RadzenSelectBar>
+        <RadzenButton Icon="add" Text="Neues Ticket" Click="New" />
+    </RadzenStack>
+</RadzenStack>
+
+<RadzenDataGrid Data="tickets" TItem="Ticket" AllowFiltering="true" FilterMode="FilterMode.Simple" AllowSorting="true" AllowPaging="true" PageSize="25"
+                FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" Density="Density.Compact"
+                RowClick="@(a => Nav.NavigateTo($"tickets/{a.Data.Id}"))" Style="cursor:pointer">
+    <Columns>
+        <RadzenDataGridColumn Property="Id" Title="Nr." Width="100px"><Template>@context.Number</Template></RadzenDataGridColumn>
+        <RadzenDataGridColumn Property="Title" Title="Titel" />
+        <RadzenDataGridColumn Property="Company.Name" Title="Firma" />
+        <RadzenDataGridColumn Property="Contact.LastName" Title="Ansprechpartner"><Template>@context.Contact?.FullName</Template></RadzenDataGridColumn>
+        <RadzenDataGridColumn Property="Status" Title="Status" Width="130px" />
+        <RadzenDataGridColumn Property="Priority" Title="Prio" Width="100px" />
+        <RadzenDataGridColumn Property="Source" Title="Quelle" Width="100px" />
+        <RadzenDataGridColumn Property="AssignedUser.DisplayName" Title="Bearbeiter" Width="140px" />
+        <RadzenDataGridColumn Property="DueDate" Title="Termin" FormatString="{0:g}" Width="140px" />
+        <RadzenDataGridColumn Property="CreatedAt" Title="Erstellt" FormatString="{0:g}" Width="140px" />
+    </Columns>
+</RadzenDataGrid>
+
+@code {
+    [CascadingParameter] Task<AuthenticationState> AuthState { get; set; }
+    List<Ticket> tickets = new();
+    int filter;
+    string? userId;
+
+    protected override async Task OnInitializedAsync()
+    {
+        userId = (await AuthState).User.UserId();
+        await Load();
+    }
+
+    async Task Load()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var q = db.Tickets.Include(t => t.Company).Include(t => t.Contact).Include(t => t.AssignedUser).AsQueryable();
+        if (filter == 0) q = q.Where(t => t.Status != TicketStatus.Erledigt && t.Status != TicketStatus.Geschlossen);
+        if (filter == 1) q = q.Where(t => t.AssignedUserId == userId && t.Status != TicketStatus.Erledigt && t.Status != TicketStatus.Geschlossen);
+        tickets = await q.OrderByDescending(t => t.Id).ToListAsync();
+    }
+
+    async Task New()
+    {
+        var t = await TicketSvc.CreateQuickAsync(null, null, userId);
+        Nav.NavigateTo($"tickets/{t.Id}");
+    }
+}

@@ -1,0 +1,59 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using QuickHelpDesk.Data;
+using QuickHelpDesk.Models;
+using QuickHelpDesk.Services;
+
+namespace QuickHelpDesk.Controllers;
+
+[Route("account")]
+public class AccountController(SignInManager<ApplicationUser> signIn) : Controller
+{
+    [HttpPost("login"), AllowAnonymous, IgnoreAntiforgeryToken]
+    public async Task<IActionResult> Login([FromForm] string username, [FromForm] string password, [FromForm] string? redirectUrl)
+    {
+        var res = await signIn.PasswordSignInAsync(username ?? "", password ?? "", true, lockoutOnFailure: true);
+        if (res.Succeeded) return LocalRedirect(string.IsNullOrEmpty(redirectUrl) ? "~/" : "~/" + redirectUrl.TrimStart('/'));
+        return Redirect("~/login?error=" + (res.IsLockedOut ? "locked" : "invalid"));
+    }
+
+    [HttpGet("logout"), HttpPost("logout")]
+    public async Task<IActionResult> Logout()
+    {
+        await signIn.SignOutAsync();
+        return Redirect("~/login");
+    }
+}
+
+/// <summary>
+/// Webhook für eingehende Anrufe (NFON/Cloudya, CTI-Tool o.ä.):
+/// GET/POST /api/telephony/incoming?token=...&amp;caller=+49301234567&amp;called=...&amp;extension=123
+/// </summary>
+[Route("api/telephony")]
+public class TelephonyController(TelephonyService phone, SettingsService settings) : Controller
+{
+    [AcceptVerbs("GET", "POST"), Route("incoming"), AllowAnonymous, IgnoreAntiforgeryToken]
+    public async Task<IActionResult> Incoming(string token, string caller, string? called, string? extension)
+    {
+        var s = await settings.GetAsync();
+        if (string.IsNullOrEmpty(s.TelephonyWebhookToken) || token != s.TelephonyWebhookToken) return Unauthorized();
+        if (string.IsNullOrWhiteSpace(caller)) return BadRequest("caller fehlt");
+        var log = await phone.RegisterIncomingCallAsync(caller, called, extension);
+        return Ok(new { log.Id, log.CompanyId, log.ContactId, log.TicketId });
+    }
+}
+
+[Route("api/attachments"), Authorize]
+public class AttachmentController(IDbContextFactory<ApplicationDbContext> dbf) : Controller
+{
+    [HttpGet("{id:int}")]
+    public async Task<IActionResult> Get(int id)
+    {
+        await using var db = await dbf.CreateDbContextAsync();
+        var a = await db.EmailAttachments.FindAsync(id);
+        return a == null ? NotFound() : File(a.Data, a.ContentType, a.FileName);
+    }
+}

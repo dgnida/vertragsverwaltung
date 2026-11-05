@@ -1,0 +1,45 @@
+@page "/calls"
+@implements IDisposable
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject NavigationManager Nav
+@inject TicketService TicketSvc
+@inject AppEvents Events
+
+<PageTitle>Anrufe</PageTitle>
+<RadzenText TextStyle="TextStyle.H4">Anrufe</RadzenText>
+<RadzenDataGrid Data="calls" TItem="CallLog" AllowSorting="true" AllowPaging="true" PageSize="25" Density="Density.Compact" AllowFiltering="true" FilterMode="FilterMode.Simple">
+    <Columns>
+        <RadzenDataGridColumn Property="At" Title="Zeit" FormatString="{0:g}" Width="150px" />
+        <RadzenDataGridColumn Property="CallerNumber" Title="Anrufer"><Template><PhoneLink Number="@context.CallerNumber" /></Template></RadzenDataGridColumn>
+        <RadzenDataGridColumn Property="Company.Name" Title="Firma"><Template>@if (context.CompanyId != null) { <RadzenLink Path="@($"companies/{context.CompanyId}")" Text="@context.Company?.Name" /> } else { <span>unbekannt</span> }</Template></RadzenDataGridColumn>
+        <RadzenDataGridColumn Property="Contact.LastName" Title="Ansprechpartner"><Template>@context.Contact?.FullName</Template></RadzenDataGridColumn>
+        <RadzenDataGridColumn Property="Extension" Title="Nebenstelle" Width="110px" />
+        <RadzenDataGridColumn Title="Ticket" Width="150px" Filterable="false">
+            <Template>
+                @if (context.TicketId != null) { <RadzenLink Path="@($"tickets/{context.TicketId}")" Text="@($"T-{context.TicketId:00000}")" /> }
+                else { <RadzenButton Text="Ticket anlegen" Size="ButtonSize.ExtraSmall" Click="@(() => CreateTicket(context))" /> }
+            </Template>
+        </RadzenDataGridColumn>
+    </Columns>
+</RadzenDataGrid>
+
+@code {
+    [CascadingParameter] Task<AuthenticationState> AuthState { get; set; }
+    List<CallLog> calls = new();
+    protected override async Task OnInitializedAsync() { Events.DataChanged += OnData; await Load(); }
+    async Task Load()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        calls = await db.CallLogs.Include(c => c.Company).Include(c => c.Contact).OrderByDescending(c => c.At).Take(500).ToListAsync();
+    }
+    async Task CreateTicket(CallLog c)
+    {
+        var t = await TicketSvc.CreateQuickAsync(c.CompanyId, c.ContactId, (await AuthState).User.UserId(), TicketSource.Telefon,
+            $"Anruf {c.Contact?.FullName ?? c.Company?.Name ?? c.CallerNumber}", $"Anruf von {c.CallerNumber} am {c.At:g}");
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var e = await db.CallLogs.FindAsync(c.Id); e!.TicketId = t.Id; await db.SaveChangesAsync();
+        Nav.NavigateTo($"tickets/{t.Id}");
+    }
+    void OnData() => InvokeAsync(async () => { await Load(); StateHasChanged(); });
+    public void Dispose() => Events.DataChanged -= OnData;
+}

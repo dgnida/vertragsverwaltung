@@ -1,0 +1,196 @@
+@page "/"
+@implements IDisposable
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject AppEvents Events
+@inject PresenceService Presence
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+
+<PageTitle>Dashboard</PageTitle>
+<RadzenText TextStyle="TextStyle.H4">Dashboard</RadzenText>
+
+<RadzenRow Gap="1rem">
+    <RadzenColumn Size="12" SizeLG="8">
+        <RadzenStack Gap="1rem">
+            <RadzenCard>
+                <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center">
+                    <RadzenText TextStyle="TextStyle.H6" class="rz-mb-0">Offene Tickets ohne Termin (@openNoDate.Count)</RadzenText>
+                    <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" AlignItems="AlignItems.Center">
+                        <RadzenSwitch @bind-Value="onlyMine" Change="@(_ => Load())" /> <RadzenText TextStyle="TextStyle.Body2" class="rz-mb-0">nur meine</RadzenText>
+                        @if (pendingSuggestions > 0)
+                        {
+                            <RadzenButton Icon="move_to_inbox" Text="@($"{pendingSuggestions} Vorschläge")" ButtonStyle="ButtonStyle.Warning" Size="ButtonSize.Small" Click="@(() => Nav.NavigateTo("suggestions"))" />
+                        }
+                    </RadzenStack>
+                </RadzenStack>
+                <RadzenDataGrid Data="openNoDate" TItem="Ticket" AllowSorting="true" AllowPaging="true" PageSize="10" Density="Density.Compact"
+                                RowClick="@(a => Nav.NavigateTo($"tickets/{a.Data.Id}"))" Style="cursor:pointer" class="rz-mt-2">
+                    <Columns>
+                        <RadzenDataGridColumn Property="Id" Title="Nr." Width="90px"><Template>@context.Number</Template></RadzenDataGridColumn>
+                        <RadzenDataGridColumn Property="Title" Title="Titel" />
+                        <RadzenDataGridColumn Property="Company.Name" Title="Firma" />
+                        <RadzenDataGridColumn Property="Status" Title="Status" Width="120px" />
+                        <RadzenDataGridColumn Property="Priority" Title="Prio" Width="90px" />
+                        <RadzenDataGridColumn Property="AssignedUser.DisplayName" Title="Bearbeiter" Width="140px" />
+                        <RadzenDataGridColumn Property="CreatedAt" Title="Erstellt" FormatString="{0:g}" Width="140px" />
+                    </Columns>
+                </RadzenDataGrid>
+            </RadzenCard>
+
+            <RadzenCard>
+                <RadzenText TextStyle="TextStyle.H6">Termine</RadzenText>
+                <RadzenScheduler TItem="Appointment" Data="appointments" StartProperty="Start" EndProperty="End" TextProperty="Text"
+                                 SelectedIndex="1" Style="height:560px" AppointmentSelect="@(a => Nav.NavigateTo($"tickets/{a.Data.Id}"))">
+                    <RadzenDayView StartTime="TimeSpan.FromHours(7)" EndTime="TimeSpan.FromHours(19)" />
+                    <RadzenWeekView StartTime="TimeSpan.FromHours(7)" EndTime="TimeSpan.FromHours(19)" />
+                    <RadzenMonthView />
+                </RadzenScheduler>
+            </RadzenCard>
+        </RadzenStack>
+    </RadzenColumn>
+
+    <RadzenColumn Size="12" SizeLG="4">
+        <RadzenStack Gap="1rem">
+            <RadzenCard>
+                <RadzenText TextStyle="TextStyle.H6">Angemeldet (@Presence.Online.Count)</RadzenText>
+                @foreach (var u in Presence.Online)
+                {
+                    <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem" class="rz-py-1"
+                                 Style="cursor:pointer" @onclick="@(() => chatTo = u.UserId == userId ? null : u.UserId)">
+                        <RadzenIcon Icon="circle" IconColor="@Colors.Success" Style="font-size:12px" />
+                        <RadzenText TextStyle="TextStyle.Body2" class="rz-mb-0">@u.Name</RadzenText>
+                        <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0">seit @u.Since.ToString("t")</RadzenText>
+                    </RadzenStack>
+                }
+            </RadzenCard>
+
+            <RadzenCard>
+                <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center">
+                    <RadzenText TextStyle="TextStyle.H6" class="rz-mb-0">Chat</RadzenText>
+                    <RadzenDropDown TValue="string" Data="chatTargets" TextProperty="Name" ValueProperty="Id" @bind-Value="chatTo" AllowClear="true" Placeholder="an alle" Style="width:160px" Change="@(_ => LoadChat())" />
+                </RadzenStack>
+                <div class="qhd-chat rz-mt-2" @ref="chatBox">
+                    @foreach (var m in chat)
+                    {
+                        <div class="rz-mb-1">
+                            <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0">
+                                <b>@m.FromName</b>@(m.ToUserId != null ? " (privat)" : "") · @m.CreatedAt.ToString("t")
+                            </RadzenText>
+                            <RadzenText TextStyle="TextStyle.Body2" class="rz-mb-0">@m.Text</RadzenText>
+                        </div>
+                    }
+                </div>
+                <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" class="rz-mt-2">
+                    <RadzenTextBox @bind-Value="chatText" Placeholder="Nachricht…" Style="flex:1" @onkeydown="ChatKey" />
+                    <RadzenButton Icon="send" Click="SendChat" />
+                </RadzenStack>
+            </RadzenCard>
+
+            <RadzenCard>
+                <RadzenText TextStyle="TextStyle.H6">Letzte Anrufe</RadzenText>
+                @foreach (var c in calls)
+                {
+                    <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" class="rz-py-1">
+                        <div>
+                            <RadzenText TextStyle="TextStyle.Body2" class="rz-mb-0">@(c.Contact?.FullName ?? c.Company?.Name ?? c.CallerNumber)</RadzenText>
+                            <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0">@c.CallerNumber · @c.At.ToString("g")</RadzenText>
+                        </div>
+                        @if (c.TicketId != null)
+                        {
+                            <RadzenLink Path="@($"tickets/{c.TicketId}")" Text="@($"T-{c.TicketId:00000}")" />
+                        }
+                    </RadzenStack>
+                }
+            </RadzenCard>
+        </RadzenStack>
+    </RadzenColumn>
+</RadzenRow>
+
+@code {
+    public class Appointment { public int Id { get; set; } public DateTime Start { get; set; } public DateTime End { get; set; } public string Text { get; set; } = ""; }
+
+    [CascadingParameter] Task<AuthenticationState> AuthState { get; set; }
+    string? userId, userName;
+    bool onlyMine;
+    List<Ticket> openNoDate = new();
+    List<Appointment> appointments = new();
+    List<CallLog> calls = new();
+    List<ChatMessage> chat = new();
+    List<ApplicationUser> chatTargets = new();
+    int pendingSuggestions;
+    string? chatTo, chatText;
+    ElementReference chatBox;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var u = (await AuthState).User;
+        userId = u.UserId(); userName = u.FindFirst("DisplayName")?.Value ?? u.Identity?.Name;
+        Events.DataChanged += OnChanged;
+        Events.PresenceChanged += OnPresence;
+        Events.ChatReceived += OnChat;
+        await Load();
+        await LoadChat();
+    }
+
+    async Task Load()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var open = db.Tickets.Include(t => t.Company).Include(t => t.AssignedUser)
+            .Where(t => t.Status != TicketStatus.Erledigt && t.Status != TicketStatus.Geschlossen);
+        if (onlyMine) open = open.Where(t => t.AssignedUserId == userId);
+        openNoDate = await open.Where(t => t.DueDate == null).OrderByDescending(t => t.Priority).ThenByDescending(t => t.CreatedAt).ToListAsync();
+        appointments = (await open.Where(t => t.DueDate != null).ToListAsync())
+            .Select(t => new Appointment { Id = t.Id, Start = t.DueDate!.Value, End = t.DueDateEnd ?? t.DueDate.Value.AddHours(1), Text = $"{t.Number} {t.Company?.Name}: {t.Title}" }).ToList();
+        calls = await db.CallLogs.Include(c => c.Company).Include(c => c.Contact).OrderByDescending(c => c.At).Take(8).ToListAsync();
+        pendingSuggestions = await db.TicketSuggestions.CountAsync(s => s.Status == SuggestionStatus.Offen);
+        chatTargets = await db.Users.Where(x => x.Id != userId).OrderBy(x => x.DisplayName).ToListAsync();
+    }
+
+    async Task LoadChat()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var q = chatTo == null
+            ? db.ChatMessages.Where(m => m.ToUserId == null || m.ToUserId == userId || m.FromUserId == userId && m.ToUserId != null)
+            : db.ChatMessages.Where(m => (m.FromUserId == userId && m.ToUserId == chatTo) || (m.FromUserId == chatTo && m.ToUserId == userId));
+        chat = (await q.OrderByDescending(m => m.Id).Take(100).ToListAsync()).OrderBy(m => m.Id).ToList();
+        scrollChat = true;
+        StateHasChanged();
+    }
+
+    bool scrollChat;
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!scrollChat) return;
+        scrollChat = false;
+        await JS.InvokeVoidAsync("qhd.scrollBottom", chatBox);
+    }
+
+    async Task ChatKey(KeyboardEventArgs e) { if (e.Key == "Enter") await SendChat(); }
+
+    async Task SendChat()
+    {
+        if (string.IsNullOrWhiteSpace(chatText) || userId == null) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var m = new ChatMessage { FromUserId = userId, FromName = userName ?? "?", ToUserId = chatTo, Text = chatText.Trim() };
+        db.ChatMessages.Add(m);
+        await db.SaveChangesAsync();
+        chatText = null;
+        Events.RaiseChat(m);
+    }
+
+    void OnChat(ChatMessage m)
+    {
+        if (m.ToUserId != null && m.ToUserId != userId && m.FromUserId != userId) return;
+        InvokeAsync(LoadChat);
+    }
+
+    void OnChanged() => InvokeAsync(async () => { await Load(); StateHasChanged(); });
+    void OnPresence() => InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        Events.DataChanged -= OnChanged;
+        Events.PresenceChanged -= OnPresence;
+        Events.ChatReceived -= OnChat;
+    }
+}

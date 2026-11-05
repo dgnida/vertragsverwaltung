@@ -1,0 +1,75 @@
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject DialogService Dialog
+
+<RadzenTemplateForm TItem="Company" Data="model" Submit="Save">
+    <RadzenRow Gap="1rem">
+        <RadzenColumn Size="12" SizeMD="8">
+            <RadzenFormField Text="Name *" Style="width:100%"><RadzenTextBox Name="Name" @bind-Value="model.Name" /></RadzenFormField>
+            <RadzenRequiredValidator Component="Name" Text="Pflichtfeld" />
+        </RadzenColumn>
+        <RadzenColumn Size="12" SizeMD="4">
+            <RadzenFormField Text="Telefon (Zentrale)" Style="width:100%"><RadzenTextBox @bind-Value="model.Phone" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="12" SizeMD="6">
+            <RadzenFormField Text="E-Mail-Domänen (; getrennt)" Style="width:100%"><RadzenTextBox @bind-Value="model.Domains" Placeholder="firma.de;firma.com" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="12" SizeMD="6">
+            <RadzenFormField Text="Website" Style="width:100%"><RadzenTextBox @bind-Value="model.Website" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="12" SizeMD="6">
+            <RadzenFormField Text="Straße" Style="width:100%"><RadzenTextBox @bind-Value="model.Street" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="4" SizeMD="2">
+            <RadzenFormField Text="PLZ" Style="width:100%"><RadzenTextBox @bind-Value="model.Zip" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="8" SizeMD="4">
+            <RadzenFormField Text="Ort" Style="width:100%"><RadzenTextBox @bind-Value="model.City" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="12" SizeMD="6">
+            <RadzenFormField Text="Vorrangiger Support-Mitarbeiter" Style="width:100%">
+                <RadzenDropDown TValue="string" Data="users" TextProperty="Name" ValueProperty="Id" @bind-Value="model.PrimarySupportUserId" AllowClear="true" />
+            </RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="12" SizeMD="6">
+            <RadzenFormField Text="Standard-Ansprechpartner" Style="width:100%">
+                <RadzenDropDown TValue="int?" Data="contacts" TextProperty="FullName" ValueProperty="Id" @bind-Value="model.DefaultContactId" AllowClear="true" Disabled="@(contacts.Count == 0)" />
+            </RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="12">
+            <RadzenFormField Text="Notizen" Style="width:100%"><RadzenTextArea @bind-Value="model.Notes" Rows="3" /></RadzenFormField>
+        </RadzenColumn>
+    </RadzenRow>
+    <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="0.5rem" class="rz-mt-4">
+        <RadzenButton Text="Abbrechen" ButtonStyle="ButtonStyle.Light" Click="@(() => Dialog.Close(null))" />
+        <RadzenButton ButtonType="ButtonType.Submit" Icon="save" Text="Speichern" />
+    </RadzenStack>
+</RadzenTemplateForm>
+
+@code {
+    [Parameter] public int? CompanyId { get; set; }
+    [Parameter] public Company? Prefill { get; set; }
+    Company model = new();
+    List<ApplicationUser> users = new();
+    List<Contact> contacts = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        users = await db.Users.OrderBy(u => u.DisplayName).ToListAsync();
+        if (CompanyId.HasValue)
+        {
+            model = await db.Companies.AsNoTracking().FirstAsync(c => c.Id == CompanyId);
+            contacts = await db.Contacts.Where(c => c.CompanyId == CompanyId).OrderBy(c => c.LastName).ToListAsync();
+        }
+        else if (Prefill != null) model = Prefill;
+    }
+
+    async Task Save()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        model.Domains = model.Domains?.ToLowerInvariant().Replace(" ", "");
+        if (model.Id == 0) db.Companies.Add(model); else db.Companies.Update(model);
+        await db.SaveChangesAsync();
+        Dialog.Close(model);
+    }
+}
