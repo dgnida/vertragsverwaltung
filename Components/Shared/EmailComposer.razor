@@ -24,7 +24,7 @@
             </RadzenFormField>
             <RadzenButton Icon="auto_awesome" Text="KI-Vorschlag" ButtonStyle="ButtonStyle.Secondary" IsBusy="aiBusy" BusyText="KI denkt nach…"
                           Click="AiSuggest" Disabled="@(!aiAvailable || string.IsNullOrEmpty(RequestText))"
-                          title="@(aiAvailable ? "Passende Standard-E-Mails wählen und als Antwort umformulieren" : "Kein Anthropic API-Key hinterlegt")" />
+                          title="@(aiAvailable ? "Passende Standard-E-Mails wählen und als Antwort umformulieren" : "Kein KI-API-Key hinterlegt (Einstellungen → KI)")" />
             <RadzenTextBox @bind-Value="aiInstruction" Placeholder="Zusatzanweisung für die KI (optional)" Style="flex:1;min-width:200px" />
         </RadzenStack>
         @if (!string.IsNullOrEmpty(aiReasoning))

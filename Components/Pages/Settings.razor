@@ -1,9 +1,10 @@
-@page "/settings"
+﻿@page "/settings"
 @attribute [Authorize(Roles = "Admin")]
 @inject SettingsService SettingsSvc
 @inject MailService Mail
 @inject NotificationService Toast
 @inject NavigationManager Nav
+@inject AiService Ai
 
 <PageTitle>Einstellungen</PageTitle>
 <RadzenText TextStyle="TextStyle.H4">Einstellungen</RadzenText>
@@ -38,11 +39,35 @@
                 </RadzenColumn>
             </RadzenRow>
         </RadzenTabsItem>
-        <RadzenTabsItem Text="KI (Anthropic)">
+        <RadzenTabsItem Text="KI">
             <RadzenRow Gap="1rem">
-                <RadzenColumn Size="12" SizeMD="8"><RadzenFormField Text="@(s.AnthropicApiKeyEnc != null ? "API-Key (gespeichert – leer lassen = unverändert)" : "API-Key")" Style="width:100%"><RadzenPassword @bind-Value="aiKey" /></RadzenFormField></RadzenColumn>
-                <RadzenColumn Size="12" SizeMD="4"><RadzenFormField Text="Modell" Style="width:100%"><RadzenAutoComplete @bind-Value="s.AnthropicModel" Data="@(new[] { "claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5" })" /></RadzenFormField></RadzenColumn>
-                <RadzenColumn Size="12"><RadzenText TextStyle="TextStyle.Caption">Die KI erhält die Anfrage und alle Artikel der Wissensdatenbank und schlägt eine Antwort vor. Den API-Key erhalten Sie in der Anthropic Console.</RadzenText></RadzenColumn>
+                <RadzenColumn Size="12">
+                    <RadzenFormField Text="Anbieter" Style="width:320px">
+                        <RadzenDropDown TValue="AiProvider" Data="Enum.GetValues<AiProvider>()" @bind-Value="s.AiProvider" />
+                    </RadzenFormField>
+                </RadzenColumn>
+                @if (s.AiProvider == AiProvider.Gemini)
+                {
+                    <RadzenColumn Size="12" SizeMD="8"><RadzenFormField Text="@(s.GeminiApiKeyEnc != null ? "Gemini API-Key (gespeichert – leer lassen = unverändert)" : "Gemini API-Key")" Style="width:100%"><RadzenPassword @bind-Value="geminiKey" /></RadzenFormField></RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="4"><RadzenFormField Text="Modell" Style="width:100%"><RadzenAutoComplete @bind-Value="s.GeminiModel" Data="@(new[] { "gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.5-flash-lite" })" /></RadzenFormField></RadzenColumn>
+                    <RadzenColumn Size="12"><RadzenLink Path="https://aistudio.google.com/apikey" Target="_blank" Text="Google AI Studio – API-Keys öffnen" Icon="open_in_new" /></RadzenColumn>
+                }
+                else if (s.AiProvider == AiProvider.OpenAI)
+                {
+                    <RadzenColumn Size="12" SizeMD="8"><RadzenFormField Text="@(s.OpenAiApiKeyEnc != null ? "OpenAI API-Key (gespeichert – leer lassen = unverändert)" : "OpenAI API-Key")" Style="width:100%"><RadzenPassword @bind-Value="openAiKey" /></RadzenFormField></RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="4"><RadzenFormField Text="Modell" Style="width:100%"><RadzenAutoComplete @bind-Value="s.OpenAiModel" Data="@(new[] { "gpt-4.1", "gpt-4.1-mini", "gpt-4o" })" /></RadzenFormField></RadzenColumn>
+                    <RadzenColumn Size="12"><RadzenLink Path="https://platform.openai.com/api-keys" Target="_blank" Text="OpenAI Platform – API-Keys öffnen" Icon="open_in_new" /></RadzenColumn>
+                }
+                else
+                {
+                    <RadzenColumn Size="12" SizeMD="8"><RadzenFormField Text="@(s.AnthropicApiKeyEnc != null ? "Anthropic API-Key (gespeichert – leer lassen = unverändert)" : "Anthropic API-Key")" Style="width:100%"><RadzenPassword @bind-Value="aiKey" /></RadzenFormField></RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="4"><RadzenFormField Text="Modell" Style="width:100%"><RadzenAutoComplete @bind-Value="s.AnthropicModel" Data="@(new[] { "claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5" })" /></RadzenFormField></RadzenColumn>
+                    <RadzenColumn Size="12"><RadzenLink Path="https://console.anthropic.com/settings/keys" Target="_blank" Text="Anthropic Console – API-Keys öffnen" Icon="open_in_new" /></RadzenColumn>
+                }
+                <RadzenColumn Size="12">
+                    <RadzenText TextStyle="TextStyle.Caption">Die KI erhält die Anfrage und alle Artikel der Wissensdatenbank und schlägt eine Antwort vor. Modellnamen können frei eingegeben werden.</RadzenText>
+                    <RadzenButton Text="KI testen" Icon="auto_awesome" Variant="Variant.Outlined" IsBusy="aiTesting" Click="TestAi" />
+                </RadzenColumn>
             </RadzenRow>
         </RadzenTabsItem>
         <RadzenTabsItem Text="Telefonie (NFON)">
@@ -69,7 +94,8 @@
 
 @code {
     AppSettings? s;
-    string? smtpPw, imapPw, aiKey;
+    string? smtpPw, imapPw, aiKey, geminiKey, openAiKey;
+    bool aiTesting;
     string WebhookUrl => $"{Nav.BaseUri}api/telephony/incoming?token={s!.TelephonyWebhookToken}&caller=<Anrufer>&extension=<Nebenstelle>";
 
     protected override async Task OnInitializedAsync() => s = await SettingsSvc.GetAsync();
@@ -79,13 +105,15 @@
         if (!string.IsNullOrEmpty(smtpPw)) s!.SmtpPasswordEnc = SettingsSvc.Protect(smtpPw);
         if (!string.IsNullOrEmpty(imapPw)) s!.ImapPasswordEnc = SettingsSvc.Protect(imapPw);
         if (!string.IsNullOrEmpty(aiKey)) s!.AnthropicApiKeyEnc = SettingsSvc.Protect(aiKey);
+        if (!string.IsNullOrEmpty(geminiKey)) s!.GeminiApiKeyEnc = SettingsSvc.Protect(geminiKey);
+        if (!string.IsNullOrEmpty(openAiKey)) s!.OpenAiApiKeyEnc = SettingsSvc.Protect(openAiKey);
     }
 
     async Task Save()
     {
         Apply();
         await SettingsSvc.SaveAsync(s!);
-        smtpPw = imapPw = aiKey = null;
+        smtpPw = imapPw = aiKey = geminiKey = openAiKey = null;
         Toast.Notify(NotificationSeverity.Success, "Einstellungen gespeichert");
     }
 
@@ -99,5 +127,18 @@
     {
         try { await Mail.TestImapAsync(s!, string.IsNullOrEmpty(imapPw) ? SettingsSvc.Unprotect(s!.ImapPasswordEnc) : imapPw); Toast.Notify(NotificationSeverity.Success, "IMAP OK"); }
         catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "IMAP-Fehler", ex.Message, 10000); }
+    }
+
+    async Task TestAi()
+    {
+        aiTesting = true;
+        try
+        {
+            var typed = s!.AiProvider switch { AiProvider.Gemini => geminiKey, AiProvider.OpenAI => openAiKey, _ => aiKey };
+            var r = await Ai.TestAsync(s, string.IsNullOrEmpty(typed) ? null : typed);
+            Toast.Notify(NotificationSeverity.Success, $"{s.AiProvider} OK", r.Length > 80 ? r[..80] : r);
+        }
+        catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "KI-Fehler", ex.Message.Length > 300 ? ex.Message[..300] : ex.Message, 12000); }
+        finally { aiTesting = false; }
     }
 }

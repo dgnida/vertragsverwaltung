@@ -69,6 +69,7 @@ using (var scope = app.Services.CreateScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
     db.Database.EnsureCreated();
+    SchemaUpgrade.Apply(db);
     var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
     foreach (var r in new[] { "Admin", "Support" })
         if (!await roles.RoleExistsAsync(r)) await roles.CreateAsync(new IdentityRole(r));

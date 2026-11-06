@@ -1,4 +1,4 @@
-using System.ComponentModel.DataAnnotations;
+﻿using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Identity;
 
 namespace QuickHelpDesk.Models;
@@ -15,7 +15,7 @@ public class Company
 {
     public int Id { get; set; }
     [Required] public string Name { get; set; } = "";
-    /// <summary>E-Mail-Domänen, durch ; getrennt (z.B. "firma.de;firma.com").</summary>
+    /// <summary>E-Mail-DomÃ¤nen, durch ; getrennt (z.B. "firma.de;firma.com").</summary>
     public string? Domains { get; set; }
     public string? Phone { get; set; }
     public string? Street { get; set; }
@@ -120,6 +120,8 @@ public class EmailAttachment
     public byte[] Data { get; set; } = Array.Empty<byte>();
 }
 
+public enum AiProvider { Anthropic, OpenAI, Gemini }
+
 public enum SuggestionStatus { Offen, Angenommen, Abgelehnt }
 
 public class TicketSuggestion
@@ -192,21 +194,21 @@ public class CallLog
     public int? TicketId { get; set; }
 }
 
-/// <summary>Einzeilige Konfiguration (Id = 1). Passwörter/Schlüssel per DataProtection verschlüsselt.</summary>
+/// <summary>Einzeilige Konfiguration (Id = 1). PasswÃ¶rter/SchlÃ¼ssel per DataProtection verschlÃ¼sselt.</summary>
 public class AppSettings
 {
     public int Id { get; set; } = 1;
     // Versand-Konto (SMTP)
-    public string? SmtpHost { get; set; } = "smtp.exchange.ionos.eu";
+    public string? SmtpHost { get; set; } = "smtp.ionos.de";
     public int SmtpPort { get; set; } = 587;
     public string? SmtpUser { get; set; }
     public string? SmtpPasswordEnc { get; set; }
     public string? SenderAddress { get; set; }
     public string? SenderName { get; set; } = "Technischer Support";
     public string? Signature { get; set; }
-    // Überwachtes Konto (IMAP)
+    // Ãœberwachtes Konto (IMAP)
     public bool ImapEnabled { get; set; }
-    public string? ImapHost { get; set; } = "imap.exchange.ionos.eu";
+    public string? ImapHost { get; set; } = "imap.ionos.de";
     public int ImapPort { get; set; } = 993;
     public string? ImapUser { get; set; }
     public string? ImapPasswordEnc { get; set; }
@@ -214,13 +216,18 @@ public class AppSettings
     public int ImapPollMinutes { get; set; } = 2;
     public DateTime? ImapLastPoll { get; set; }
     public string? ImapLastError { get; set; }
-    // KI (Anthropic)
+    // KI
+    public AiProvider AiProvider { get; set; } = AiProvider.Anthropic;
     public string? AnthropicApiKeyEnc { get; set; }
     public string? AnthropicModel { get; set; } = "claude-sonnet-5-5";
+    public string? OpenAiApiKeyEnc { get; set; }
+    public string? OpenAiModel { get; set; } = "gpt-4.1";
+    public string? GeminiApiKeyEnc { get; set; }
+    public string? GeminiModel { get; set; } = "gemini-2.5-flash";
     // NFON / Telefonie
     public string? TelephonyWebhookToken { get; set; } = Guid.NewGuid().ToString("N");
     public bool AutoCreateTicketFromCall { get; set; } = true;
-    /// <summary>{number}/{extension} werden ersetzt. http(s)… = serverseitiger GET, sonst Link (z.B. tel:{number}).</summary>
+    /// <summary>{number}/{extension} werden ersetzt. http(s)â€¦ = serverseitiger GET, sonst Link (z.B. tel:{number}).</summary>
     public string? ClickToCallTemplate { get; set; } = "tel:{number}";
     public string? DefaultTicketTitle { get; set; } = "Support-Ticket";
 }

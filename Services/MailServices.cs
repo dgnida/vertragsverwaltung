@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+﻿using System.Text.RegularExpressions;
 using MailKit;
 using MailKit.Net.Imap;
 using MailKit.Net.Smtp;
@@ -33,6 +33,8 @@ public class EmailDraft
 public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, SettingsService settings,
     MatchingService matcher, NotificationHub notify, AppEvents events, ILogger<MailService> log)
 {
+    static string SmtpLogin(AppSettings s) => (string.IsNullOrWhiteSpace(s.SmtpUser) ? s.SenderAddress : s.SmtpUser)!.Trim();
+
     public static string TicketTag(int ticketId) => $"[T-{ticketId:00000}]";
 
     public async Task<EmailMessage> SendAsync(EmailDraft d, string? userId)
@@ -70,7 +72,8 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
         using (var smtp = new SmtpClient())
         {
             await smtp.ConnectAsync(s.SmtpHost, s.SmtpPort, s.SmtpPort == 465 ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls);
-            await smtp.AuthenticateAsync(s.SmtpUser ?? s.SenderAddress, settings.Unprotect(s.SmtpPasswordEnc) ?? "");
+            smtp.AuthenticationMechanisms.Remove("NTLM"); smtp.AuthenticationMechanisms.Remove("GSSAPI");
+            await smtp.AuthenticateAsync(SmtpLogin(s), settings.Unprotect(s.SmtpPasswordEnc) ?? "");
             await smtp.SendAsync(msg);
             await smtp.DisconnectAsync(true);
         }
@@ -93,7 +96,8 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
     {
         using var smtp = new SmtpClient();
         await smtp.ConnectAsync(s.SmtpHost, s.SmtpPort, s.SmtpPort == 465 ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls);
-        await smtp.AuthenticateAsync(s.SmtpUser ?? s.SenderAddress, password ?? "");
+        smtp.AuthenticationMechanisms.Remove("NTLM"); smtp.AuthenticationMechanisms.Remove("GSSAPI");
+            await smtp.AuthenticateAsync(SmtpLogin(s), password ?? "");
         await smtp.DisconnectAsync(true);
     }
 
@@ -101,11 +105,12 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
     {
         using var imap = new ImapClient();
         await imap.ConnectAsync(s.ImapHost, s.ImapPort, SecureSocketOptions.Auto);
-        await imap.AuthenticateAsync(s.ImapUser, password ?? "");
+        imap.AuthenticationMechanisms.Remove("NTLM"); imap.AuthenticationMechanisms.Remove("GSSAPI");
+            await imap.AuthenticateAsync(s.ImapUser?.Trim(), password ?? "");
         await imap.DisconnectAsync(true);
     }
 
-    /// <summary>Holt ungelesene Mails aus dem überwachten Postfach.</summary>
+    /// <summary>Holt ungelesene Mails aus dem Ã¼berwachten Postfach.</summary>
     public async Task<int> PollAsync(CancellationToken ct = default)
     {
         var s = await settings.GetAsync();
@@ -115,7 +120,8 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
         {
             using var imap = new ImapClient();
             await imap.ConnectAsync(s.ImapHost, s.ImapPort, SecureSocketOptions.Auto, ct);
-            await imap.AuthenticateAsync(s.ImapUser, settings.Unprotect(s.ImapPasswordEnc) ?? "", ct);
+            imap.AuthenticationMechanisms.Remove("NTLM"); imap.AuthenticationMechanisms.Remove("GSSAPI");
+            await imap.AuthenticateAsync(s.ImapUser?.Trim(), settings.Unprotect(s.ImapPasswordEnc) ?? "", ct);
             var folder = string.IsNullOrEmpty(s.ImapFolder) || s.ImapFolder == "INBOX" ? imap.Inbox : await imap.GetFolderAsync(s.ImapFolder, ct);
             await folder.OpenAsync(FolderAccess.ReadWrite, ct);
             foreach (var uid in await folder.SearchAsync(SearchQuery.NotSeen, ct))

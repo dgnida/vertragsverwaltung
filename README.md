@@ -25,7 +25,7 @@ dotnet run --project QuickHelpDesk.csproj --launch-profile QuickHelpDesk.Server
 | Zuordnung | 1. Absender = bekannter Ansprechpartner, 2. Domäne der Firma, 3. sonst Vorschlag „neue Firma“ (Name aus Domäne) + „neuer Ansprechpartner“ (Name aus Absender, Telefon aus Signatur). Freemailer (gmx, web.de, gmail…) erzeugen keinen Firmenvorschlag |
 | Benachrichtigung | In-App (Glocke + Toast in Echtzeit) an den vorrangigen Support-Mitarbeiter, sonst an alle |
 | Wissensdatenbank | Standard-E-Mails mit Kategorie/Stichworten, im E-Mail-Dialog als Vorlage wählbar |
-| KI | „KI-Vorschlag“ im E-Mail-Dialog: Anthropic Messages API wählt passende Artikel (auch mehrere) und formuliert die Antwort. API-Key unter Einstellungen |
+| KI | „KI-Vorschlag“ im E-Mail-Dialog: Anthropic, OpenAI oder Google Gemini (wählbar) wählt passende Artikel (auch mehrere) und formuliert die Antwort. API-Key unter Einstellungen |
 | Telefonie (NFON) | Webhook `api/telephony/incoming?token=…&caller=…&extension=…` ordnet Anrufer per Telefonnummer (inkl. Durchwahl-Präfix) Firma/Ansprechpartner zu, legt optional Ticket an und benachrichtigt. Click-to-Call über Vorlage (`tel:{number}` oder http-URL) |
 | Dashboard | Offene Tickets ohne Termin, Kalender (Tickets mit Termin), angemeldete Benutzer, Chat (alle / privat), letzte Anrufe |
 | Import | CSV für Firmen, Ansprechpartner, Tickets; `.eml`-Dateien. Drag & Drop auf Import-Seite, auf eine geöffnete Firma (.eml / Ansprechpartner-CSV) oder ein Ticket (.eml) |

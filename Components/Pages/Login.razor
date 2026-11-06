@@ -16,7 +16,7 @@
             </RadzenAlert>
         }
         <form method="post" action="account/login">
-            <input type="hidden" name="redirectUrl" value="@RedirectUrl" />
+            <input type="hidden" name="redirectUrl" value="@(RedirectUrl ?? ReturnUrl)" />
             <RadzenStack Gap="1rem">
                 <RadzenFormField Text="Benutzername" Style="width:100%">
                     <RadzenTextBox Name="username" autocomplete="username" />
@@ -33,4 +33,5 @@
 @code {
     [SupplyParameterFromQuery] public string? Error { get; set; }
     [SupplyParameterFromQuery] public string? RedirectUrl { get; set; }
+    [SupplyParameterFromQuery] public string? ReturnUrl { get; set; }
 }
