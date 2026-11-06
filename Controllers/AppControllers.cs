@@ -10,12 +10,17 @@ using QuickHelpDesk.Services;
 namespace QuickHelpDesk.Controllers;
 
 [Route("account")]
-public class AccountController(SignInManager<ApplicationUser> signIn) : Controller
+public class AccountController(SignInManager<ApplicationUser> signIn, ILogger<AccountController> log) : Controller
 {
     [HttpPost("login"), AllowAnonymous, IgnoreAntiforgeryToken]
     public async Task<IActionResult> Login([FromForm] string username, [FromForm] string password, [FromForm] string? redirectUrl)
     {
-        var res = await signIn.PasswordSignInAsync(username ?? "", password ?? "", true, lockoutOnFailure: true);
+        username = username?.Trim() ?? "";
+        var user = await signIn.UserManager.FindByNameAsync(username);
+        var res = await signIn.PasswordSignInAsync(username, password ?? "", true, lockoutOnFailure: true);
+        log.LogInformation("Login '{User}': {Result} (Benutzer gefunden: {Found}, Benutzer gesamt: {Count}, Scheme: {Scheme}, Host: {Host})",
+            username, res.Succeeded ? "OK" : res.IsLockedOut ? "GESPERRT" : res.IsNotAllowed ? "NICHT ERLAUBT" : "FALSCHES PASSWORT/BENUTZER",
+            user != null, signIn.UserManager.Users.Count(), Request.Scheme, Request.Host);
         if (res.Succeeded) return LocalRedirect(string.IsNullOrEmpty(redirectUrl) ? "~/" : "~/" + redirectUrl.TrimStart('/'));
         return Redirect("~/login?error=" + (res.IsLockedOut ? "locked" : "invalid"));
     }

@@ -25,7 +25,9 @@ builder.Services.AddRadzenCookieThemeService(options =>
 builder.Services.AddHttpClient();
 
 // Datenbank (SQLite)
-var cs = builder.Configuration.GetConnectionString("Default") ?? "Data Source=quickhelpdesk.db";
+var csb = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(builder.Configuration.GetConnectionString("Default") ?? "Data Source=quickhelpdesk.db");
+if (!Path.IsPathRooted(csb.DataSource)) csb.DataSource = Path.Combine(builder.Environment.ContentRootPath, csb.DataSource); // nicht vom Arbeitsverzeichnis abhängig
+var cs = csb.ToString();
 builder.Services.AddDbContextFactory<ApplicationDbContext>(o => o.UseSqlite(cs));
 builder.Services.AddScoped(sp => sp.GetRequiredService<IDbContextFactory<ApplicationDbContext>>().CreateDbContext());
 
@@ -74,6 +76,33 @@ using (var scope = app.Services.CreateScope())
     foreach (var r in new[] { "Admin", "Support" })
         if (!await roles.RoleExistsAsync(r)) await roles.CreateAsync(new IdentityRole(r));
     var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+    var log = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Startup");
+
+    // Notfall-Zugang: QuickHelpDesk.exe --reset-admin <benutzer> <passwort>
+    // Legt den Benutzer an bzw. setzt Passwort zurück, entsperrt ihn, gibt Admin-Rechte und beendet die App.
+    var ri = Array.IndexOf(args, "--reset-admin");
+    if (ri >= 0)
+    {
+        if (args.Length < ri + 3) { Console.WriteLine("Aufruf: --reset-admin <benutzer> <passwort>"); return; }
+        var (name, pw) = (args[ri + 1], args[ri + 2]);
+        var u = await users.FindByNameAsync(name);
+        IdentityResult r;
+        if (u == null) { u = new ApplicationUser { UserName = name, DisplayName = name }; r = await users.CreateAsync(u, pw); }
+        else
+        {
+            await users.SetLockoutEndDateAsync(u, null);
+            await users.ResetAccessFailedCountAsync(u);
+            r = await users.ResetPasswordAsync(u, await users.GeneratePasswordResetTokenAsync(u), pw);
+        }
+        if (r.Succeeded)
+        {
+            foreach (var role in new[] { "Admin", "Support" }) if (!await users.IsInRoleAsync(u, role)) await users.AddToRoleAsync(u, role);
+            Console.WriteLine($"OK: Benutzer '{name}' kann sich jetzt anmelden.");
+        }
+        else Console.WriteLine("Fehler: " + string.Join(" ", r.Errors.Select(e => e.Description)));
+        return;
+    }
+
     if (!users.Users.Any())
     {
         var adminName = app.Configuration["Seed:AdminUser"] ?? "admin";
@@ -83,8 +112,12 @@ using (var scope = app.Services.CreateScope())
             var admin = new ApplicationUser { UserName = adminName, DisplayName = "Administrator", Email = app.Configuration["Seed:AdminEmail"] };
             var res = await users.CreateAsync(admin, adminPw);
             if (res.Succeeded) await users.AddToRolesAsync(admin, new[] { "Admin", "Support" });
+            else log.LogError("Seed-Admin konnte nicht angelegt werden: {Errors}", string.Join(" ", res.Errors.Select(e => e.Description)));
         }
+        else log.LogWarning("Keine Benutzer vorhanden und kein Seed:AdminPassword konfiguriert – Anmeldung nicht möglich. Mit --reset-admin <benutzer> <passwort> einen Admin anlegen.");
     }
+    log.LogInformation("Datenbank: {Db} · Benutzer: {Count} · Umgebung: {Env}",
+        db.Database.GetDbConnection().DataSource, users.Users.Count(), app.Environment.EnvironmentName);
     if (!db.Settings.Any()) { db.Settings.Add(new AppSettings()); db.SaveChanges(); }
 }
 

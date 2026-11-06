@@ -12,6 +12,17 @@ dotnet run --project QuickHelpDesk.csproj --launch-profile QuickHelpDesk.Server
 - Erster Admin: wird beim ersten Start aus `Seed:AdminUser` / `Seed:AdminPassword` (appsettings.Development.json) angelegt, falls noch kein Benutzer existiert. **Passwort nach dem ersten Login unter „Benutzer“ ändern** und den Seed-Eintrag entfernen.
 - Schlüssel für die Verschlüsselung gespeicherter Passwörter/API-Keys: Ordner `keys/` (DataProtection) – mitsichern, sonst sind gespeicherte Passwörter nicht mehr lesbar.
 
+## Auf einen Server veröffentlichen
+
+- Auf dem Server läuft die App als **Production** – `appsettings.Development.json` wird dort **nicht** gelesen.
+- Lokale Daten (Benutzer, Firmen, Tickets, Einstellungen) liegen in `quickhelpdesk.db`, die Schlüssel für gespeicherte Passwörter in `keys/`. Beides wird **nicht** mitveröffentlicht. Zum Umziehen beides (bei gestoppter App) in den App-Ordner auf dem Server kopieren.
+- Ohne Datenbank startet der Server leer. Admin anlegen bzw. Passwort zurücksetzen (im App-Ordner, App vorher stoppen):
+
+  ```
+  QuickHelpDesk.exe --reset-admin admin <neues-passwort>
+  ```
+- Beim Start steht im Log, welche Datenbank verwendet wird und wie viele Benutzer es gibt.
+
 ## Funktionen
 
 | Bereich | Umsetzung |
