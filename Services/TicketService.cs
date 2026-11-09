@@ -52,6 +52,7 @@ public class TicketService(IDbContextFactory<ApplicationDbContext> dbf, Settings
         }
 
         if (s.EmailMessage != null) { s.EmailMessage.TicketId = t.Id; s.EmailMessage.CompanyId = t.CompanyId; }
+        await LinkMergedAsync(db, s.Id, t.Id, t.CompanyId);
         if (!t.IsOpen || t.Status == TicketStatus.Wartend) { t.Status = TicketStatus.InBearbeitung; t.ClosedAt = null; }
         t.ContactId ??= contactId;
         s.Status = SuggestionStatus.Angenommen;
@@ -94,10 +95,13 @@ public class TicketService(IDbContextFactory<ApplicationDbContext> dbf, Settings
             if (comp != null && comp.DefaultContactId == null) comp.DefaultContactId = ct.Id;
         }
         var company = companyId != null ? await db.Companies.FindAsync(companyId) : null;
+        var merged = await db.TicketSuggestions.Include(x => x.EmailMessage).Where(x => x.MergedIntoId == s.Id).ToListAsync();
+        var bodies = merged.Select(x => x.EmailMessage).Append(s.EmailMessage).Where(m => m != null).OrderBy(m => m!.Date)
+            .Select(m => merged.Count == 0 ? m!.BodyText : $"--- {m!.Date:g} · {m.FromName ?? m.From}: {m.Subject} ---\n{m.BodyText}");
         var t = new Ticket
         {
             Title = string.IsNullOrWhiteSpace(sug.SuggestedTitle) ? "Support-Ticket" : sug.SuggestedTitle!,
-            Description = s.EmailMessage?.BodyText,
+            Description = string.Join("\n\n", bodies),
             CompanyId = companyId, ContactId = contactId, Source = TicketSource.Email,
             AssignedUserId = asClosed ? userId : company?.PrimarySupportUserId ?? userId
         };
@@ -105,11 +109,49 @@ public class TicketService(IDbContextFactory<ApplicationDbContext> dbf, Settings
         db.Tickets.Add(t);
         await db.SaveChangesAsync();
         if (s.EmailMessage != null) { s.EmailMessage.TicketId = t.Id; s.EmailMessage.CompanyId = companyId; }
+        await LinkMergedAsync(db, s.Id, t.Id, companyId);
         s.Status = SuggestionStatus.Angenommen;
         s.CreatedTicketId = t.Id;
         s.CompanyId = companyId; s.ContactId = contactId;
         await db.SaveChangesAsync();
         events.RaiseData();
         return t;
+    }
+
+    /// <summary>E-Mails der in diesen Vorschlag zusammengefassten Vorschläge ebenfalls dem Ticket zuordnen.</summary>
+    static async Task LinkMergedAsync(ApplicationDbContext db, int suggestionId, int ticketId, int? companyId)
+    {
+        var merged = await db.TicketSuggestions.Include(x => x.EmailMessage).Where(x => x.MergedIntoId == suggestionId).ToListAsync();
+        foreach (var m in merged)
+        {
+            if (m.EmailMessage != null) { m.EmailMessage.TicketId = ticketId; m.EmailMessage.CompanyId = companyId; }
+            m.CreatedTicketId = ticketId;
+        }
+    }
+
+    /// <summary>Mehrere offene Vorschläge zu einem zusammenfassen. Der älteste bleibt als Vorschlag bestehen.</summary>
+    public async Task<TicketSuggestion> MergeSuggestionsAsync(IEnumerable<int> ids)
+    {
+        await using var db = await dbf.CreateDbContextAsync();
+        var idList = ids.Distinct().ToList();
+        var list = await db.TicketSuggestions.Include(x => x.EmailMessage)
+            .Where(x => idList.Contains(x.Id) && x.Status == SuggestionStatus.Offen).ToListAsync();
+        if (list.Count < 2) throw new InvalidOperationException("Bitte mindestens zwei offene Vorschläge auswählen.");
+        var primary = list.OrderBy(x => x.EmailMessage?.Date ?? x.CreatedAt).First();
+        // Zuordnungen vom ersten Vorschlag übernehmen, der eine hat
+        primary.CompanyId ??= list.FirstOrDefault(x => x.CompanyId != null)?.CompanyId;
+        primary.ContactId ??= list.FirstOrDefault(x => x.ContactId != null && x.CompanyId == primary.CompanyId)?.ContactId;
+        foreach (var o in list.Where(x => x.Id != primary.Id))
+        {
+            o.Status = SuggestionStatus.Zusammengefasst;
+            o.MergedIntoId = primary.Id;
+        }
+        // Bereits früher in einen der Vorschläge zusammengefasste auf den neuen Hauptvorschlag umhängen
+        var otherIds = list.Where(x => x.Id != primary.Id).Select(x => x.Id).ToList();
+        foreach (var c in await db.TicketSuggestions.Where(x => x.MergedIntoId != null && otherIds.Contains(x.MergedIntoId.Value)).ToListAsync())
+            c.MergedIntoId = primary.Id;
+        await db.SaveChangesAsync();
+        events.RaiseData();
+        return primary;
     }
 }

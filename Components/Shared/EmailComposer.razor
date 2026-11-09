@@ -82,7 +82,18 @@
         articles = await db.KnowledgeArticles.OrderBy(a => a.Category).ThenBy(a => a.Title).ToListAsync();
         aiAvailable = await Ai.IsConfiguredAsync();
         signature = (await Settings.GetAsync()).Signature;
-        if (string.IsNullOrEmpty(draft.BodyHtml) && !string.IsNullOrEmpty(signature)) draft.BodyHtml = "<p><br></p>" + signature;
+        if (!string.IsNullOrEmpty(signature))
+        {
+            if (string.IsNullOrEmpty(draft.BodyHtml)) draft.BodyHtml = "<p><br></p>" + signature;
+            else if (!draft.BodyHtml.Contains(signature))
+            {
+                // Antwort/Weiterleitung: Signatur vor das Zitat der Original-Mail setzen (wie in Outlook)
+                var hr = draft.BodyHtml.IndexOf("<hr", StringComparison.OrdinalIgnoreCase);
+                draft.BodyHtml = hr >= 0
+                    ? draft.BodyHtml[..hr] + signature + draft.BodyHtml[hr..]
+                    : "<p><br></p>" + signature + draft.BodyHtml;
+            }
+        }
     }
 
     string Salutation() => string.IsNullOrWhiteSpace(ContactName) ? "Guten Tag," : $"Guten Tag {ContactName},";

@@ -1,0 +1,64 @@
+@inject DialogService Dialog
+@inject ImportService Importer
+@inject NotificationService Toast
+
+<RadzenText TextStyle="TextStyle.Body2">
+    Diese Ansprechpartner sind (gleiche E-Mail-Adresse) bereits vorhanden. Leere Felder wurden ergänzt.
+    Bei den folgenden Feldern weicht der importierte Wert ab – bitte wählen, welcher Wert gelten soll.
+</RadzenText>
+<RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" class="rz-mb-2">
+    <RadzenButton Text="Überall alt" Size="ButtonSize.Small" Variant="Variant.Outlined" Click="@(() => SetAll(false))" />
+    <RadzenButton Text="Überall neu" Size="ButtonSize.Small" Variant="Variant.Outlined" Click="@(() => SetAll(true))" />
+</RadzenStack>
+
+<div style="max-height:55vh;overflow:auto">
+    @foreach (var g in Conflicts.GroupBy(c => c.ContactId))
+    {
+        <RadzenCard class="rz-mb-2 rz-p-3">
+            <RadzenText TextStyle="TextStyle.Subtitle2" class="rz-mb-1">@g.First().ContactLabel</RadzenText>
+            <table style="width:100%;border-collapse:collapse">
+                <tr style="font-size:.8rem;color:var(--rz-text-secondary-color)"><td style="width:110px">Feld</td><td>Vorhanden (alt)</td><td>Import (neu)</td></tr>
+                @foreach (var c in g)
+                {
+                    <tr style="border-top:1px solid var(--rz-base-300)">
+                        <td><b>@c.Label</b></td>
+                        <td>
+                            <label style="cursor:pointer;display:flex;gap:.4rem;align-items:center;padding:.25rem 0">
+                                <input type="radio" name="@($"c{c.ContactId}{c.Field}")" checked="@(!c.UseNew)" @onchange="@(() => c.UseNew = false)" /> @c.OldValue
+                            </label>
+                        </td>
+                        <td>
+                            <label style="cursor:pointer;display:flex;gap:.4rem;align-items:center;padding:.25rem 0">
+                                <input type="radio" name="@($"c{c.ContactId}{c.Field}")" checked="@c.UseNew" @onchange="@(() => c.UseNew = true)" /> @c.NewValue
+                            </label>
+                        </td>
+                    </tr>
+                }
+            </table>
+        </RadzenCard>
+    }
+</div>
+
+<RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="0.5rem" class="rz-mt-3">
+    <RadzenButton Text="Alle alten Werte behalten" ButtonStyle="ButtonStyle.Light" Click="@(() => Dialog.Close(0))" />
+    <RadzenButton Icon="check" Text="Auswahl übernehmen" IsBusy="busy" Click="Apply" />
+</RadzenStack>
+
+@code {
+    [Parameter] public List<ImportService.ContactConflict> Conflicts { get; set; } = new();
+    bool busy;
+
+    void SetAll(bool useNew) { foreach (var c in Conflicts) c.UseNew = useNew; }
+
+    async Task Apply()
+    {
+        busy = true;
+        try
+        {
+            var n = await Importer.ApplyContactConflictsAsync(Conflicts);
+            Dialog.Close(n);
+        }
+        catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "Fehler", ex.Message); }
+        finally { busy = false; }
+    }
+}

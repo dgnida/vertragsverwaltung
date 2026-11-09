@@ -66,6 +66,33 @@ public class AiService(IHttpClientFactory http, SettingsService settings, IDbCon
             json["reasoning"]?.GetValue<string>());
     }
 
+    /// <summary>Bestimmt zu Vornamen die Anrede („Herr“/„Frau“); unklare Namen fehlen im Ergebnis.</summary>
+    public async Task<Dictionary<string, string>> GuessSalutationsAsync(IEnumerable<string> firstNames)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var names = firstNames.Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+        if (names.Count == 0) return result;
+        var s = await settings.GetAsync();
+        var key = KeyFor(s) ?? throw new InvalidOperationException($"Kein API-Key für {s.AiProvider} hinterlegt.");
+        const string system = """
+            Du bestimmst zu Vornamen die deutsche Anrede. Antworte AUSSCHLIESSLICH mit JSON der Form
+            {"anreden":{"<Vorname>":"Herr"|"Frau"|null}}. Verwende null, wenn der Name nicht eindeutig einem Geschlecht zuzuordnen ist.
+            """;
+        foreach (var chunk in names.Chunk(100))
+        {
+            var text = await CompleteAsync(s, key, system, "Vornamen:\n" + string.Join("\n", chunk));
+            var start = text.IndexOf('{'); var end = text.LastIndexOf('}');
+            if (start < 0 || end <= start) continue;
+            if (JsonNode.Parse(text[start..(end + 1)])?["anreden"] is not JsonObject obj) continue;
+            foreach (var (name, val) in obj)
+            {
+                var v = val?.GetValueKind() == JsonValueKind.String ? val.GetValue<string>() : null;
+                if (v is "Herr" or "Frau") result[name] = v;
+            }
+        }
+        return result;
+    }
+
     /// <summary>Kurzer Verbindungstest mit dem gewählten Anbieter.</summary>
     public async Task<string> TestAsync(AppSettings s, string? key)
     {

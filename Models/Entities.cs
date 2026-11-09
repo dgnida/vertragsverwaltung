@@ -124,7 +124,7 @@ public class EmailAttachment
 
 public enum AiProvider { Anthropic, OpenAI, Gemini }
 
-public enum SuggestionStatus { Offen, Angenommen, Abgelehnt }
+public enum SuggestionStatus { Offen, Angenommen, Abgelehnt, Zusammengefasst }
 
 public class TicketSuggestion
 {
@@ -145,6 +145,8 @@ public class TicketSuggestion
     public string? SuggestedTitle { get; set; }
     public string? NotifyUserId { get; set; }
     public int? CreatedTicketId { get; set; }
+    /// <summary>Gesetzt, wenn dieser Vorschlag in einem anderen Vorschlag aufgegangen ist.</summary>
+    public int? MergedIntoId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.Now;
 }
 
@@ -208,6 +210,12 @@ public class AppSettings
     public string? SenderAddress { get; set; }
     public string? SenderName { get; set; } = "Technischer Support";
     public string? Signature { get; set; }
+    /// <summary>Nach dem Versand eine Kopie per IMAP im Ordner "Gesendet" des Absenderkontos ablegen.</summary>
+    public bool SaveSentCopy { get; set; } = true;
+    public string? SentImapHost { get; set; } = "imap.ionos.de";
+    public int SentImapPort { get; set; } = 993;
+    /// <summary>Leer = automatisch erkennen (Gesendet/Sent).</summary>
+    public string? SentFolder { get; set; }
     // Ãœberwachtes Konto (IMAP)
     public bool ImapEnabled { get; set; }
     public string? ImapHost { get; set; } = "imap.ionos.de";

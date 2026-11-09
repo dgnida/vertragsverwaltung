@@ -88,3 +88,15 @@ a:focus {
 .qhd-drop.qhd-drag { outline: 3px dashed var(--rz-primary); outline-offset: 2px; background: var(--rz-primary-lighter); }
 .qhd-mail-body { max-height: 420px; overflow: auto; background: var(--rz-base-background-color); padding: .75rem; border-radius: 4px; }
 .qhd-chat { height: 260px; overflow-y: auto; }
+
+/* Tickets: offene hervorheben, erledigte dezent */
+.rz-data-row.qhd-ticket-open > td { background-color: #e3f6e3 !important; }
+.rz-data-row.qhd-ticket-open:hover > td { background-color: #d2efd2 !important; }
+.rz-data-row.qhd-ticket-closed > td { color: var(--rz-text-secondary-color); }
+.qhd-ticket-closed-banner { display: flex; align-items: center; gap: .5rem; padding: .5rem .75rem; border-radius: 4px;
+    background: #eceff1; border-left: 4px solid #78909c; color: #37474f; }
+.qhd-ticket-closed-card { background-color: #f5f6f7 !important; }
+
+/* App-Info (Hersteller, Copyright, Version) am unteren Rand der Sidebar */
+.rz-sidebar { display: flex; flex-direction: column; }
+.rz-sidebar .app-info { margin-top: auto; padding: 0.75rem 1rem; font-size: 0.75rem; line-height: 1.4; opacity: 0.7; color: var(--rz-sidebar-color); border-top: var(--rz-panel-menu-item-border); }

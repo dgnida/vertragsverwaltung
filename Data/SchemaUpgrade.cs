@@ -19,6 +19,11 @@ public static class SchemaUpgrade
         ("Settings", "ImapLastUid", "INTEGER NULL"),
         ("Settings", "ImapUidValidity", "INTEGER NULL"),
         ("Contacts", "Username", "TEXT NULL"),
+        ("Settings", "SaveSentCopy", "INTEGER NOT NULL DEFAULT 1"),
+        ("Settings", "SentImapHost", "TEXT NULL DEFAULT 'imap.ionos.de'"),
+        ("Settings", "SentImapPort", "INTEGER NOT NULL DEFAULT 993"),
+        ("Settings", "SentFolder", "TEXT NULL"),
+        ("TicketSuggestions", "MergedIntoId", "INTEGER NULL"),
     };
 
     /// <summary>Neue Tabellen (für bestehende Datenbanken).</summary>

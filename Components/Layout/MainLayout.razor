@@ -45,6 +45,7 @@
             <RadzenPanelMenuItem Text="Dashboard" Icon="dashboard" Path="" />
             <RadzenPanelMenuItem Text="Tickets" Icon="confirmation_number" Path="tickets" />
             <RadzenPanelMenuItem Text="@($"Ticket-Vorschläge{(pendingSuggestions > 0 ? $" ({pendingSuggestions})" : "")}")" Icon="move_to_inbox" Path="suggestions" />
+            <RadzenPanelMenuItem Text="Regeln & Sperrliste" Icon="rule" Path="suggestion-rules" />
             <RadzenPanelMenuItem Text="Firmen" Icon="business" Path="companies" />
             <RadzenPanelMenuItem Text="Ansprechpartner" Icon="contacts" Path="contacts" />
             <RadzenPanelMenuItem Text="Anrufe" Icon="call" Path="calls" />
@@ -55,6 +56,10 @@
                 <RadzenPanelMenuItem Text="Einstellungen" Icon="settings" Path="settings" />
             </AuthorizeView>
         </RadzenPanelMenu>
+        <div class="app-info">
+            <div>@AppInfo.ProductName v@(AppInfo.Version)</div>
+            <div>@AppInfo.Copyright</div>
+        </div>
     </RadzenSidebar>
 </RadzenLayout>
 
@@ -96,8 +101,25 @@
     {
         if (userId == null) return;
         await using var db = await DbFactory.CreateDbContextAsync();
+        await MarkHandledSuggestionsRead(db);
         unread = await db.Notifications.Where(n => n.UserId == userId && !n.IsRead).OrderByDescending(n => n.CreatedAt).Take(50).ToListAsync();
         pendingSuggestions = await db.TicketSuggestions.CountAsync(s => s.Status == SuggestionStatus.Offen);
+    }
+
+    /// <summary>Benachrichtigungen zu bereits bearbeiteten Ticket-Vorschlägen als gelesen markieren.</summary>
+    async Task MarkHandledSuggestionsRead(ApplicationDbContext db)
+    {
+        var sugNotes = await db.Notifications.Where(n => n.UserId == userId && !n.IsRead && n.Link != null && n.Link.StartsWith("suggestions")).ToListAsync();
+        if (sugNotes.Count == 0) return;
+        var open = (await db.TicketSuggestions.Where(s => s.Status == SuggestionStatus.Offen).Select(s => s.Id).ToListAsync()).ToHashSet();
+        foreach (var n in sugNotes)
+        {
+            var link = n.Link!;
+            var i = link.IndexOf("s=", StringComparison.Ordinal);
+            if (i >= 0 && int.TryParse(link[(i + 2)..], out var id)) { if (!open.Contains(id)) n.IsRead = true; }
+            else if (link == "suggestions" && open.Count == 0) n.IsRead = true; // ältere Benachrichtigungen ohne Vorschlags-Id
+        }
+        await db.SaveChangesAsync();
     }
 
     void OnNotification(AppNotification n)

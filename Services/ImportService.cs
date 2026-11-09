@@ -8,9 +8,37 @@ using QuickHelpDesk.Models;
 namespace QuickHelpDesk.Services;
 
 /// <summary>CSV-Import (Trennzeichen ; oder , automatisch, erste Zeile = Spaltenüberschriften, deutsch oder englisch).</summary>
-public class ImportService(IDbContextFactory<ApplicationDbContext> dbf, AppEvents events)
+public class ImportService(IDbContextFactory<ApplicationDbContext> dbf, AppEvents events, AiService ai)
 {
-    public record ImportResult(int Created, int Updated, int Skipped, List<string> Errors);
+    /// <summary>Leitet Vor- und Nachname aus einer Adresse nach dem Schema vorname.nachname@domain ab (sonst null).</summary>
+    public static (string First, string Last)? NameFromEmail(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email)) return null;
+        var at = email.IndexOf('@');
+        if (at <= 0) return null;
+        var parts = email[..at].Split('.', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2) return null;
+        static string Cap(string s) => string.Join("-", s.Split('-', StringSplitOptions.RemoveEmptyEntries)
+            .Select(p => char.ToUpperInvariant(p[0]) + p[1..].ToLowerInvariant()));
+        var first = Cap(parts[0]); var last = Cap(parts[^1]);
+        if (first.Length < 2 || last.Length < 2 || first.Any(char.IsDigit) || last.Any(char.IsDigit)) return null;
+        return (first, last);
+    }
+
+    public record ImportResult(int Created, int Updated, int Skipped, List<string> Errors, List<ContactConflict>? Conflicts = null);
+
+    /// <summary>Abweichung zwischen vorhandenem und importiertem Wert; UseNew wird in der Auswahlmaske gesetzt.</summary>
+    public class ContactConflict
+    {
+        public int ContactId { get; set; }
+        public string ContactLabel { get; set; } = "";
+        public string Field { get; set; } = "";
+        public string Label { get; set; } = "";
+        public string? OldValue { get; set; }
+        public string? NewValue { get; set; }
+        public bool UseNew { get; set; }
+        internal Contact? Pending;
+    }
 
     public static List<Dictionary<string, string>> ParseCsv(string content)
     {
@@ -96,34 +124,148 @@ public class ImportService(IDbContextFactory<ApplicationDbContext> dbf, AppEvent
     {
         await using var db = await dbf.CreateDbContextAsync();
         int c = 0, u = 0, s = 0; var err = new List<string>();
+        var conflicts = new List<ContactConflict>();
+        var needSalutation = new HashSet<Contact>();
+        // E-Mail ist firmenübergreifend eindeutig (Groß-/Kleinschreibung egal) – auch innerhalb der Importdatei
+        var byEmail = (await db.Contacts.Include(x => x.Company).Where(x => x.Email != null).ToListAsync())
+            .GroupBy(x => x.Email!.Trim().ToLowerInvariant()).ToDictionary(g => g.Key, g => g.OrderBy(x => x.Id).First());
+        var companies = await db.Companies.ToListAsync();
+
+        Company GetOrCreateCompany(string name)
+        {
+            var co = companies.FirstOrDefault(x => x.Name.Trim().Equals(name.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (co == null) { co = new Company { Name = name.Trim() }; db.Companies.Add(co); companies.Add(co); }
+            return co;
+        }
+
         foreach (var r in rows)
         {
-            var last = Get(r, "nachname", "name", "lastname", "last name");
+            var last = Get(r, "nachname", "name", "lastname", "last name")?.Trim();
+            var email = Get(r, "email", "e-mail", "mail")?.Trim();
+            var cname = Get(r, "firma", "company", "unternehmen")?.Trim();
+            var first = Get(r, "vorname", "firstname", "first name")?.Trim();
+            var salutation = Get(r, "anrede", "salutation")?.Trim();
+            if (string.IsNullOrWhiteSpace(first)) first = null;
+            if (string.IsNullOrWhiteSpace(last)) last = null;
+            var derived = new HashSet<string>();
+            if ((first == null || last == null) && NameFromEmail(email) is { } guess)
+            {
+                if (first == null) { first = guess.First; derived.Add("FirstName"); }
+                if (last == null) { last = guess.Last; derived.Add("LastName"); }
+            }
+            var values = new (string Field, string Label, string? Value)[]
+            {
+                ("LastName", "Nachname", last),
+                ("FirstName", "Vorname", first),
+                ("Salutation", "Anrede", salutation),
+                ("Phone", "Telefon", Get(r, "telefon", "phone", "tel")?.Trim()),
+                ("Mobile", "Mobil", Get(r, "mobil", "handy", "mobile")?.Trim()),
+                ("Position", "Position", Get(r, "position", "funktion", "title")?.Trim()),
+                ("Username", "Username", Get(r, "username", "benutzername", "benutzer", "login", "user")?.Trim()),
+            };
+
+            if (email != null && byEmail.TryGetValue(email.ToLowerInvariant(), out var ct))
+            {
+                // Vorhandener Ansprechpartner: leere Felder ergänzen, echte Abweichungen zur Auswahl sammeln
+                u++;
+                var label = $"{ct.FullName} <{ct.Email}>";
+                foreach (var (field, lbl, val) in values)
+                {
+                    if (string.IsNullOrWhiteSpace(val)) continue;
+                    var old = GetField(ct, field);
+                    if (string.IsNullOrWhiteSpace(old)) { SetField(ct, field, val); if (derived.Contains(field) && string.IsNullOrWhiteSpace(ct.Salutation)) needSalutation.Add(ct); }
+                    else if (!derived.Contains(field) && !SameValue(field, old, val))
+                        conflicts.Add(new ContactConflict { ContactId = ct.Id, ContactLabel = label, Field = field, Label = lbl, OldValue = old, NewValue = val, Pending = ct });
+                }
+                var targetCompany = fixedCompanyId != null ? companies.FirstOrDefault(x => x.Id == fixedCompanyId)?.Name : cname;
+                var oldCompany = companies.FirstOrDefault(x => x.Id == ct.CompanyId)?.Name ?? ct.Company?.Name;
+                if (targetCompany != null && !string.Equals(targetCompany.Trim(), oldCompany?.Trim(), StringComparison.OrdinalIgnoreCase))
+                    conflicts.Add(new ContactConflict { ContactId = ct.Id, ContactLabel = label, Field = "Company", Label = "Firma", OldValue = oldCompany, NewValue = targetCompany, Pending = ct });
+                continue;
+            }
+
             if (last == null) { s++; continue; }
             int? companyId = fixedCompanyId;
+            Company? newCo = null;
             if (companyId == null)
             {
-                var cname = Get(r, "firma", "company", "unternehmen");
                 if (cname == null) { s++; err.Add($"{last}: keine Firma"); continue; }
-                var co = await db.Companies.FirstOrDefaultAsync(x => x.Name == cname);
-                if (co == null) { co = new Company { Name = cname }; db.Companies.Add(co); await db.SaveChangesAsync(); }
-                companyId = co.Id;
+                newCo = GetOrCreateCompany(cname);
             }
-            var email = Get(r, "email", "e-mail", "mail");
-            var ct = email != null ? await db.Contacts.FirstOrDefaultAsync(x => x.Email == email) : null;
-            if (ct == null) { ct = new Contact { CompanyId = companyId.Value, LastName = last }; db.Contacts.Add(ct); c++; } else u++;
-            ct.LastName = last;
-            ct.FirstName = Get(r, "vorname", "firstname", "first name") ?? ct.FirstName;
-            ct.Salutation = Get(r, "anrede", "salutation") ?? ct.Salutation;
-            ct.Email = email ?? ct.Email;
-            ct.Phone = Get(r, "telefon", "phone", "tel") ?? ct.Phone;
-            ct.Mobile = Get(r, "mobil", "handy", "mobile") ?? ct.Mobile;
-            ct.Position = Get(r, "position", "funktion", "title") ?? ct.Position;
-            ct.Username = Get(r, "username", "benutzername", "benutzer", "login", "user") ?? ct.Username;
+            ct = new Contact { LastName = last, Email = email };
+            if (newCo != null) ct.Company = newCo; else ct.CompanyId = companyId!.Value;
+            foreach (var (field, _, val) in values) if (!string.IsNullOrWhiteSpace(val)) SetField(ct, field, val);
+            db.Contacts.Add(ct); c++;
+            if (derived.Count > 0 && string.IsNullOrWhiteSpace(salutation) && !string.IsNullOrWhiteSpace(ct.FirstName)) needSalutation.Add(ct);
+            if (email != null) byEmail[email.ToLowerInvariant()] = ct;
+        }
+        // Anrede für aus der E-Mail-Adresse abgeleitete Namen per KI bestimmen (falls KI eingerichtet)
+        if (needSalutation.Count > 0)
+        {
+            try
+            {
+                if (await ai.IsConfiguredAsync())
+                {
+                    var map = await ai.GuessSalutationsAsync(needSalutation.Select(x => x.FirstName!).Distinct(StringComparer.OrdinalIgnoreCase));
+                    foreach (var x in needSalutation)
+                        if (string.IsNullOrWhiteSpace(x.Salutation) && map.TryGetValue(x.FirstName!, out var sal)) x.Salutation = sal;
+                }
+            }
+            catch (Exception ex) { err.Add("Anrede per KI nicht ermittelt: " + ex.Message); }
+        }
+        await db.SaveChangesAsync();
+        foreach (var x in conflicts) { x.ContactId = x.Pending!.Id; x.ContactLabel = $"{x.Pending.FullName} <{x.Pending.Email}>"; }
+        events.RaiseData();
+        return new(c, u, s, err, conflicts);
+    }
+
+    /// <summary>Übernimmt die in der Auswahlmaske gewählten neuen Werte.</summary>
+    public async Task<int> ApplyContactConflictsAsync(IEnumerable<ContactConflict> chosen)
+    {
+        await using var db = await dbf.CreateDbContextAsync();
+        int n = 0;
+        foreach (var x in chosen.Where(x => x.UseNew))
+        {
+            var ct = await db.Contacts.FindAsync(x.ContactId);
+            if (ct == null) continue;
+            if (x.Field == "Company")
+            {
+                var name = x.NewValue!.Trim();
+                var co = (await db.Companies.ToListAsync()).FirstOrDefault(c => c.Name.Trim().Equals(name, StringComparison.OrdinalIgnoreCase));
+                if (co == null) { co = new Company { Name = name }; db.Companies.Add(co); await db.SaveChangesAsync(); }
+                ct.CompanyId = co.Id;
+            }
+            else SetField(ct, x.Field, x.NewValue);
+            n++;
         }
         await db.SaveChangesAsync();
         events.RaiseData();
-        return new(c, u, s, err);
+        return n;
+    }
+
+    static bool SameValue(string field, string a, string b) =>
+        field is "Phone" or "Mobile"
+            ? MatchingService.NormalizePhone(a) == MatchingService.NormalizePhone(b)
+            : string.Equals(System.Text.RegularExpressions.Regex.Replace(a.Trim(), @"\s+", " "), System.Text.RegularExpressions.Regex.Replace(b.Trim(), @"\s+", " "), StringComparison.Ordinal);
+
+    static string? GetField(Contact c, string f) => f switch
+    {
+        "LastName" => c.LastName, "FirstName" => c.FirstName, "Salutation" => c.Salutation, "Phone" => c.Phone,
+        "Mobile" => c.Mobile, "Position" => c.Position, "Username" => c.Username, _ => null
+    };
+
+    static void SetField(Contact c, string f, string? v)
+    {
+        switch (f)
+        {
+            case "LastName": c.LastName = v ?? c.LastName; break;
+            case "FirstName": c.FirstName = v; break;
+            case "Salutation": c.Salutation = v; break;
+            case "Phone": c.Phone = v; break;
+            case "Mobile": c.Mobile = v; break;
+            case "Position": c.Position = v; break;
+            case "Username": c.Username = v; break;
+        }
     }
 
     public async Task<ImportResult> ImportTicketsAsync(List<Dictionary<string, string>> rows)

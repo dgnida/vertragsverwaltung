@@ -1,5 +1,6 @@
 @inject IDbContextFactory<ApplicationDbContext> DbFactory
 @inject DialogService Dialog
+@inject NotificationService Toast
 
 <RadzenTemplateForm TItem="Contact" Data="model" Submit="Save">
     <RadzenRow Gap="1rem">
@@ -63,6 +64,19 @@
     {
         if (model.CompanyId == 0) return;
         await using var db = await DbFactory.CreateDbContextAsync();
+        model.Email = string.IsNullOrWhiteSpace(model.Email) ? null : model.Email.Trim();
+        if (model.Email != null)
+        {
+            var mail = model.Email.ToLower();
+            var dup = await db.Contacts.Include(c => c.Company)
+                .FirstOrDefaultAsync(c => c.Id != model.Id && c.Email != null && c.Email.Trim().ToLower() == mail);
+            if (dup != null)
+            {
+                Toast.Notify(NotificationSeverity.Warning, "E-Mail-Adresse bereits vergeben",
+                    $"{model.Email} gehört bereits zu {dup.FullName} ({dup.Company?.Name}).", 8000);
+                return;
+            }
+        }
         if (model.Id == 0) db.Contacts.Add(model); else db.Contacts.Update(model);
         await db.SaveChangesAsync();
         var comp = await db.Companies.FindAsync(model.CompanyId);

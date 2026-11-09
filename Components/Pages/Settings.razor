@@ -20,6 +20,13 @@
                 <RadzenColumn Size="12" SizeMD="6"><RadzenFormField Text="Absender-Name" Style="width:100%"><RadzenTextBox @bind-Value="s.SenderName" /></RadzenFormField></RadzenColumn>
                 <RadzenColumn Size="12" SizeMD="6"><RadzenFormField Text="Benutzer (leer = Absender-Adresse)" Style="width:100%"><RadzenTextBox @bind-Value="s.SmtpUser" /></RadzenFormField></RadzenColumn>
                 <RadzenColumn Size="12" SizeMD="6"><RadzenFormField Text="@(s.SmtpPasswordEnc != null ? "Passwort (gespeichert – leer lassen = unverändert)" : "Passwort")" Style="width:100%"><RadzenPassword @bind-Value="smtpPw" /></RadzenFormField></RadzenColumn>
+                <RadzenColumn Size="12"><RadzenSwitch @bind-Value="s.SaveSentCopy" /> Kopie versendeter E-Mails im Ordner „Gesendet“ ablegen (per IMAP, gleiche Zugangsdaten wie SMTP)</RadzenColumn>
+                @if (s.SaveSentCopy)
+                {
+                    <RadzenColumn Size="12" SizeMD="5"><RadzenFormField Text="IMAP-Server für Gesendet" Style="width:100%"><RadzenTextBox @bind-Value="s.SentImapHost" /></RadzenFormField></RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="2"><RadzenFormField Text="Port" Style="width:100%"><RadzenNumeric TValue="int" @bind-Value="s.SentImapPort" /></RadzenFormField></RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="5"><RadzenFormField Text="Ordner (leer = automatisch)" Style="width:100%"><RadzenTextBox @bind-Value="s.SentFolder" Placeholder="z. B. Gesendete Objekte" /></RadzenFormField></RadzenColumn>
+                }
                 <RadzenColumn Size="12"><RadzenText TextStyle="TextStyle.Subtitle2">Signatur</RadzenText><RadzenHtmlEditor @bind-Value="s.Signature" Style="height:200px" /></RadzenColumn>
                 <RadzenColumn Size="12"><RadzenButton Text="Verbindung testen" Icon="wifi_tethering" Variant="Variant.Outlined" Click="TestSmtp" /></RadzenColumn>
             </RadzenRow>

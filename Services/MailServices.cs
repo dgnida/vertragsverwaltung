@@ -79,6 +79,8 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
             await smtp.DisconnectAsync(true);
         }
 
+        if (s.SaveSentCopy) await SaveToSentAsync(s, msg);
+
         var e = new EmailMessage
         {
             Direction = MailDirection.Ausgehend, MessageId = msg.MessageId, InReplyTo = msg.InReplyTo,
@@ -91,6 +93,46 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
         await db.SaveChangesAsync();
         events.RaiseData();
         return e;
+    }
+
+    /// <summary>Legt die versendete Mail im Gesendet-Ordner des Absenderkontos ab (SMTP tut das nicht).
+    /// Fehler werden nur protokolliert – der Versand selbst war bereits erfolgreich.</summary>
+    async Task SaveToSentAsync(AppSettings s, MimeMessage msg)
+    {
+        try
+        {
+            var host = string.IsNullOrWhiteSpace(s.SentImapHost) ? s.ImapHost : s.SentImapHost;
+            if (string.IsNullOrWhiteSpace(host)) return;
+            using var imap = new ImapClient();
+            await imap.ConnectAsync(host, s.SentImapPort > 0 ? s.SentImapPort : 993, SecureSocketOptions.Auto);
+            imap.AuthenticationMechanisms.Remove("NTLM"); imap.AuthenticationMechanisms.Remove("GSSAPI");
+            await imap.AuthenticateAsync(SmtpLogin(s), settings.Unprotect(s.SmtpPasswordEnc) ?? "");
+            var folder = await FindSentFolderAsync(imap, s.SentFolder);
+            if (folder == null) { log.LogWarning("Gesendet-Ordner nicht gefunden – Kopie nicht abgelegt"); return; }
+            await folder.AppendAsync(msg, MessageFlags.Seen);
+            await imap.DisconnectAsync(true);
+        }
+        catch (Exception ex) { log.LogError(ex, "Kopie in Gesendet-Ordner fehlgeschlagen"); }
+    }
+
+    static async Task<IMailFolder?> FindSentFolderAsync(ImapClient imap, string? name)
+    {
+        if (!string.IsNullOrWhiteSpace(name))
+            return await imap.GetFolderAsync(name.Trim());
+        if ((imap.Capabilities & (ImapCapabilities.SpecialUse | ImapCapabilities.XList)) != 0)
+        {
+            var sent = imap.GetFolder(SpecialFolder.Sent);
+            if (sent != null) return sent;
+        }
+        var root = imap.GetFolder(imap.PersonalNamespaces[0]);
+        var all = await root.GetSubfoldersAsync(true);
+        string[] names = { "Gesendete Objekte", "Gesendet", "Sent Items", "Sent", "INBOX.Sent", "INBOX.Gesendet" };
+        foreach (var n in names)
+        {
+            var f = all.FirstOrDefault(x => string.Equals(x.FullName, n, StringComparison.OrdinalIgnoreCase) || string.Equals(x.Name, n, StringComparison.OrdinalIgnoreCase));
+            if (f != null) return f;
+        }
+        return null;
     }
 
     public async Task TestSmtpAsync(AppSettings s, string? password)
@@ -264,7 +306,7 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
                 e.TicketId = t.Id;
             }
             else
-                await notify.NotifyPrimaryOrAllAsync(notifyUser, "Neuer Ticket-Vorschlag", $"{e.FromName ?? e.From}: {e.Subject}", "suggestions");
+                await notify.NotifyPrimaryOrAllAsync(notifyUser, "Neuer Ticket-Vorschlag", $"{e.FromName ?? e.From}: {e.Subject}", $"suggestions?s={sug.Id}");
         }
         events.RaiseData();
         return e;

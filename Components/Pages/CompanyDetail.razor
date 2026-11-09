@@ -72,9 +72,11 @@
     <RadzenCard>
         <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center">
             <RadzenText TextStyle="TextStyle.H6" class="rz-mb-0">Tickets</RadzenText>
-            <RadzenSwitch @bind-Value="showClosed" />
+            <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem">
+                <RadzenSwitch @bind-Value="showClosed" Name="showClosed" /><RadzenLabel Text="Erledigte anzeigen" Component="showClosed" />
+            </RadzenStack>
         </RadzenStack>
-        <RadzenDataGrid Data="@(company.Tickets.Where(t => showClosed || t.IsOpen).OrderByDescending(t => t.Id))" TItem="Ticket" Density="Density.Compact" AllowPaging="true" PageSize="10"
+        <RadzenDataGrid Data="@(company.Tickets.Where(t => showClosed || t.IsOpen).OrderByDescending(t => t.Id))" TItem="Ticket" Density="Density.Compact" AllowPaging="true" PageSize="10" RowRender="@(a => a.Attributes.Add("class", a.Data.IsOpen ? "qhd-ticket-open" : "qhd-ticket-closed"))"
                         RowClick="@(a => Nav.NavigateTo($"tickets/{a.Data.Id}"))" Style="cursor:pointer" class="rz-mt-2">
             <Columns>
                 <RadzenDataGridColumn Property="Id" Title="Nr." Width="100px"><Template>@context.Number</Template></RadzenDataGridColumn>
@@ -110,7 +112,7 @@
     [CascadingParameter] Task<AuthenticationState> AuthState { get; set; }
     Company? company;
     List<EmailMessage> looseMails = new();
-    bool showClosed;
+    bool showClosed = true;
     string? userId;
 
     protected override async Task OnParametersSetAsync()
@@ -189,6 +191,9 @@
             {
                 var r = await Importer.ImportContactsAsync(ImportService.ParseFile(a.FileName, a.Data), Id);
                 Toast.Notify(NotificationSeverity.Success, "Ansprechpartner importiert", $"{r.Created} neu, {r.Updated} aktualisiert, {r.Skipped} übersprungen");
+                if (r.Conflicts?.Count > 0)
+                    await Dialog.OpenAsync<ContactConflictDialog>($"Abweichende Daten bei {r.Conflicts.Select(c => c.ContactId).Distinct().Count()} vorhandenen Ansprechpartnern",
+                        new Dictionary<string, object> { ["Conflicts"] = r.Conflicts }, new DialogOptions { Width = "800px" });
             }
             else Toast.Notify(NotificationSeverity.Warning, "Dateityp nicht unterstützt", "Bitte .eml, .csv oder .xlsx verwenden (Outlook: E-Mail zuerst als .eml speichern).");
             await Load();

@@ -2,6 +2,7 @@
 @inject ImportService Importer
 @inject MailService Mail
 @inject NotificationService Toast
+@inject DialogService Dialog
 
 <PageTitle>Import</PageTitle>
 <RadzenText TextStyle="TextStyle.H4">Import</RadzenText>
@@ -60,6 +61,12 @@
             };
             log.Insert(0, $"{kind} – {a.FileName}: {r.Created} neu, {r.Updated} aktualisiert, {r.Skipped} übersprungen {string.Join("; ", r.Errors.Take(10))}");
             Toast.Notify(NotificationSeverity.Success, $"{kind} importiert", $"{r.Created} neu");
+            if (r.Conflicts?.Count > 0)
+            {
+                var n = await Dialog.OpenAsync<ContactConflictDialog>($"Abweichende Daten bei {r.Conflicts.Select(c => c.ContactId).Distinct().Count()} vorhandenen Ansprechpartnern",
+                    new Dictionary<string, object> { ["Conflicts"] = r.Conflicts }, new DialogOptions { Width = "800px" });
+                log.Insert(0, $"{kind} – {a.FileName}: {(n is int k ? k : 0)} von {r.Conflicts.Count} abweichenden Werten durch neue ersetzt");
+            }
         }
         catch (Exception ex) { log.Insert(0, $"{a.FileName}: Fehler – {ex.Message}"); }
     }

@@ -18,6 +18,17 @@
             <RadzenText TextStyle="TextStyle.H5" class="rz-mb-0">@ticket.Number</RadzenText>
             <RadzenBadge Text="@ticket.Status.ToString()" BadgeStyle="@(ticket.IsOpen ? BadgeStyle.Info : BadgeStyle.Success)" />
             @if (ticket.Company != null) { <RadzenLink Path="@($"companies/{ticket.CompanyId}")" Text="@ticket.Company.Name" /> }
+            @if (siblings.Count > 1)
+            {
+                var pos = siblings.IndexOf(ticket.Id);
+                <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.25rem" class="rz-ms-4">
+                    <RadzenButton Icon="chevron_left" Size="ButtonSize.Small" Variant="Variant.Outlined" Disabled="@(pos <= 0)"
+                                  title="Vorheriges (neueres) Ticket dieser Firma" Click="@(() => GoTo(pos - 1))" />
+                    <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0">@(pos + 1) / @siblings.Count</RadzenText>
+                    <RadzenButton Icon="chevron_right" Size="ButtonSize.Small" Variant="Variant.Outlined" Disabled="@(pos < 0 || pos >= siblings.Count - 1)"
+                                  title="Nächstes (älteres) Ticket dieser Firma" Click="@(() => GoTo(pos + 1))" />
+                </RadzenStack>
+            }
         </RadzenStack>
         <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
             <RadzenButton Icon="mail" Text="Neue E-Mail" ButtonStyle="ButtonStyle.Secondary" Click="@(() => Compose(null))" />
@@ -29,7 +40,15 @@
         </RadzenStack>
     </RadzenStack>
 
-    <RadzenCard>
+    @if (!ticket.IsOpen)
+    {
+        <div class="qhd-ticket-closed-banner">
+            <RadzenIcon Icon="task_alt" />
+            <span><b>Dieses Ticket ist @(ticket.Status == TicketStatus.Geschlossen ? "geschlossen" : "erledigt")</b>@(ticket.ClosedAt != null ? $" (seit {ticket.ClosedAt:g})" : "").
+                Eine neue Antwort des Kunden öffnet es automatisch wieder.</span>
+        </div>
+    }
+    <RadzenCard class="@(ticket.IsOpen ? "" : "qhd-ticket-closed-card")">
         <RadzenRow Gap="1rem">
             <RadzenColumn Size="12" SizeMD="6">
                 <RadzenFormField Text="Titel" Style="width:100%"><RadzenTextBox @bind-Value="ticket.Title" /></RadzenFormField>
@@ -69,7 +88,7 @@
         </RadzenRow>
 
         <RadzenPanel AllowCollapse="true" Collapsed="true" class="rz-mt-2" Style="padding:0">
-            <HeaderTemplate><RadzenText TextStyle="TextStyle.Subtitle2" class="rz-mb-0"><RadzenIcon Icon="tune" /> Erweitert</RadzenText></HeaderTemplate>
+            <HeaderTemplate><RadzenText TextStyle="TextStyle.Subtitle2" class="rz-mb-0">Erweitert</RadzenText></HeaderTemplate>
             <ChildContent>
                 <RadzenRow Gap="1rem" class="rz-mt-2">
                     <RadzenColumn Size="12" SizeMD="3">
@@ -88,7 +107,7 @@
                         <RadzenFormField Text="Termin von" Style="width:100%"><RadzenDatePicker TValue="DateTime?" @bind-Value="ticket.DueDate" ShowTime="true" DateFormat="dd.MM.yyyy HH:mm" /></RadzenFormField>
                     </RadzenColumn>
                     <RadzenColumn Size="12" SizeMD="3">
-                        <RadzenFormField Text="Termin bis" Style="width:100%"><RadzenDatePicker TValue="DateTime?" @bind-Value="ticket.DueDateEnd" ShowTime="true" DateFormat="dd.MM.yyyy HH:mm" /></RadzenFormField>
+                        <RadzenFormField Text="Termin bis" Style="width:100%"><RadzenDatePicker TValue="DateTime?" @bind-Value="ticket.DueDateEnd" Min="@ticket.DueDate" ShowTime="true" DateFormat="dd.MM.yyyy HH:mm" /></RadzenFormField>
                     </RadzenColumn>
                     <RadzenColumn Size="12" SizeMD="6">
                         <RadzenText TextStyle="TextStyle.Caption" class="rz-pt-4">Quelle: @ticket.Source · erstellt @ticket.CreatedAt.ToString("g") @(ticket.ClosedAt != null ? $"· erledigt {ticket.ClosedAt:g}" : "")</RadzenText>
@@ -189,6 +208,18 @@
         users = await db.Users.OrderBy(u => u.DisplayName).ToListAsync();
         categories = await db.Tickets.Where(t => t.Category != null).Select(t => t.Category!).Distinct().ToListAsync();
         await LoadContacts(db);
+        // Reihenfolge wie in der Firmenansicht (neueste zuerst), inkl. erledigter Tickets
+        siblings = ticket.CompanyId == null ? new()
+            : await db.Tickets.Where(t => t.CompanyId == ticket.CompanyId).OrderByDescending(t => t.Id).Select(t => t.Id).ToListAsync();
+    }
+
+    List<int> siblings = new();
+
+    void GoTo(int index)
+    {
+        if (index < 0 || index >= siblings.Count) return;
+        expanded.Clear();
+        Nav.NavigateTo($"tickets/{siblings[index]}");
     }
 
     async Task LoadContacts(ApplicationDbContext db) =>
@@ -204,6 +235,10 @@
 
     async Task Save(bool toast = true)
     {
+        if (ticket!.DueDateEnd != null && ticket.DueDate == null)
+        { Toast.Notify(NotificationSeverity.Warning, "Termin unvollständig", "Bitte auch „Termin von“ angeben."); return; }
+        if (ticket.DueDate != null && ticket.DueDateEnd != null && ticket.DueDateEnd < ticket.DueDate)
+        { Toast.Notify(NotificationSeverity.Warning, "Ungültiger Termin", "„Termin bis“ darf nicht vor „Termin von“ liegen."); return; }
         await using var db = await DbFactory.CreateDbContextAsync();
         var t = await db.Tickets.FindAsync(ticket!.Id);
         t!.Title = ticket.Title; t.Description = ticket.Description; t.Status = ticket.Status; t.Priority = ticket.Priority;

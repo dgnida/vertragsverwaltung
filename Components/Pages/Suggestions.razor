@@ -13,7 +13,9 @@
 <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" class="rz-mb-2">
     <RadzenText TextStyle="TextStyle.H4" class="rz-mb-0">Ticket-Vorschläge aus E-Mails</RadzenText>
     <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
-        <RadzenButton Icon="rule" Text="Regeln & Sperrliste" Path="suggestion-rules" Variant="Variant.Outlined" ButtonStyle="ButtonStyle.Secondary" />
+        <RadzenButton Icon="merge" Text="@($"Zusammenfassen ({selected.Count})")" Disabled="@(selected.Count < 2)" ButtonStyle="ButtonStyle.Primary"
+                      title="Ausgewählte Vorschläge zu einem Ticket-Vorschlag zusammenfassen" Click="Merge" />
+        <RadzenButton Icon="rule" Text="Regeln & Sperrliste" Click="@(() => Nav.NavigateTo("suggestion-rules"))" Variant="Variant.Outlined" />
         <RadzenButton Icon="sync" Text="Postfach jetzt abrufen" IsBusy="polling" Click="Poll" Variant="Variant.Outlined" />
     </RadzenStack>
 </RadzenStack>
@@ -27,6 +29,8 @@
         <RadzenRow Gap="1rem">
             <RadzenColumn Size="12" SizeLG="7">
                 <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.25rem">
+                    <RadzenCheckBox TValue="bool" Value="@selected.Contains(s.Id)" Change="@(v => { if (v) selected.Add(s.Id); else selected.Remove(s.Id); })"
+                                    title="Zum Zusammenfassen auswählen" />
                     <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0" Style="flex:1">@s.EmailMessage?.Date.ToString("g") · @(s.EmailMessage?.FromName) &lt;@s.EmailMessage?.From&gt;</RadzenText>
                     <RadzenButton Icon="block" Text="Absender sperren" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" ButtonStyle="ButtonStyle.Danger"
                                   title="Absender auf die Sperrliste setzen – neue E-Mails werden ignoriert" Click="@(() => Block(s, false))" />
@@ -41,6 +45,20 @@
                 @if (s.EmailMessage?.Attachments.Count > 0)
                 {
                     <RadzenText TextStyle="TextStyle.Caption">📎 @string.Join(", ", s.EmailMessage.Attachments.Select(a => a.FileName))</RadzenText>
+                }
+                @if (merged.TryGetValue(s.Id, out var kids) && kids.Count > 0)
+                {
+                    <RadzenText TextStyle="TextStyle.Subtitle2" class="rz-mt-3 rz-mb-1">+ @kids.Count zusammengefasste E-Mail(s)</RadzenText>
+                    @foreach (var k in kids)
+                    {
+                        <details class="rz-mb-1">
+                            <summary style="cursor:pointer">
+                                <RadzenText TextStyle="TextStyle.Caption" Style="display:inline">@k.EmailMessage?.Date.ToString("g") · @(k.EmailMessage?.FromName ?? k.EmailMessage?.From) · @k.EmailMessage?.Subject</RadzenText>
+                                <RadzenButton Icon="call_split" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" title="Wieder als eigenen Vorschlag lösen" Click="@(() => Unmerge(k))" />
+                            </summary>
+                            <div class="qhd-mail-body rz-mt-1" style="max-height:160px"><pre style="white-space:pre-wrap;font-family:inherit;margin:0">@Short(k.EmailMessage?.BodyText)</pre></div>
+                        </details>
+                    }
                 }
             </RadzenColumn>
             <RadzenColumn Size="12" SizeLG="5">
@@ -124,6 +142,8 @@
     [CascadingParameter] Task<AuthenticationState> AuthState { get; set; }
     List<TicketSuggestion> items = new();
     Dictionary<int, UiState> state = new();
+    HashSet<int> selected = new();
+    Dictionary<int, List<TicketSuggestion>> merged = new();
     List<Company> companies = new();
     List<Contact> contacts = new();
     bool polling;
@@ -140,6 +160,12 @@
         items = await db.TicketSuggestions.Include(s => s.EmailMessage).ThenInclude(e => e!.Attachments)
             .Where(s => s.Status == SuggestionStatus.Offen).OrderByDescending(s => s.CreatedAt).ToListAsync();
         foreach (var i in items) if (!state.ContainsKey(i.Id)) state[i.Id] = new UiState { CreateCompany = !string.IsNullOrEmpty(i.NewCompanyName) };
+        var openIds = items.Select(i => i.Id).ToList();
+        selected.IntersectWith(openIds);
+        merged = (await db.TicketSuggestions.Include(s => s.EmailMessage)
+                .Where(s => s.Status == SuggestionStatus.Zusammengefasst && s.MergedIntoId != null && openIds.Contains(s.MergedIntoId.Value)).ToListAsync())
+            .GroupBy(s => s.MergedIntoId!.Value)
+            .ToDictionary(g => g.Key, g => g.OrderBy(x => x.EmailMessage?.Date).ToList());
         companies = await db.Companies.OrderBy(c => c.Name).ToListAsync();
         contacts = await db.Contacts.OrderBy(c => c.LastName).ToListAsync();
         tickets = (await db.Tickets.Include(t => t.Company).OrderByDescending(t => t.Id).Take(1000).ToListAsync())
@@ -178,6 +204,29 @@
         await using var db = await DbFactory.CreateDbContextAsync();
         var e = await db.TicketSuggestions.FindAsync(s.Id);
         e!.Status = SuggestionStatus.Abgelehnt;
+        foreach (var k in await db.TicketSuggestions.Where(x => x.MergedIntoId == s.Id).ToListAsync()) k.Status = SuggestionStatus.Abgelehnt;
+        await db.SaveChangesAsync();
+        Events.RaiseData();
+    }
+
+    async Task Merge()
+    {
+        try
+        {
+            var p = await TicketSvc.MergeSuggestionsAsync(selected);
+            Toast.Notify(NotificationSeverity.Success, $"{selected.Count} Vorschläge zusammengefasst", p.SuggestedTitle);
+            selected.Clear();
+            await Load();
+        }
+        catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "Fehler", ex.Message); }
+    }
+
+    async Task Unmerge(TicketSuggestion k)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var e = await db.TicketSuggestions.FindAsync(k.Id);
+        if (e == null) return;
+        e.Status = SuggestionStatus.Offen; e.MergedIntoId = null;
         await db.SaveChangesAsync();
         Events.RaiseData();
     }

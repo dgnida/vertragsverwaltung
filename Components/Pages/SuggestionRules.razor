@@ -3,10 +3,11 @@
 @inject SuggestionRuleService RuleSvc
 @inject NotificationService Toast
 @inject DialogService Dialog
+@inject NavigationManager Nav
 
 <PageTitle>Regeln & Sperrliste</PageTitle>
 <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem" class="rz-mb-2">
-    <RadzenButton Icon="arrow_back" Variant="Variant.Text" Path="suggestions" title="Zurück zu den Ticket-Vorschlägen" />
+    <RadzenButton Icon="arrow_back" Variant="Variant.Text" Click="@(() => Nav.NavigateTo("suggestions"))" title="Zurück zu den Ticket-Vorschlägen" />
     <RadzenText TextStyle="TextStyle.H4" class="rz-mb-0">Regeln & Sperrliste für E-Mails</RadzenText>
 </RadzenStack>
 
