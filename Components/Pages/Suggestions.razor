@@ -6,11 +6,16 @@
 @inject MailService Mail
 @inject NotificationService Toast
 @inject AppEvents Events
+@inject SuggestionRuleService RuleSvc
+@inject DialogService Dialog
 
 <PageTitle>Ticket-Vorschläge</PageTitle>
 <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" class="rz-mb-2">
     <RadzenText TextStyle="TextStyle.H4" class="rz-mb-0">Ticket-Vorschläge aus E-Mails</RadzenText>
-    <RadzenButton Icon="sync" Text="Postfach jetzt abrufen" IsBusy="polling" Click="Poll" Variant="Variant.Outlined" />
+    <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
+        <RadzenButton Icon="rule" Text="Regeln & Sperrliste" Path="suggestion-rules" Variant="Variant.Outlined" ButtonStyle="ButtonStyle.Secondary" />
+        <RadzenButton Icon="sync" Text="Postfach jetzt abrufen" IsBusy="polling" Click="Poll" Variant="Variant.Outlined" />
+    </RadzenStack>
 </RadzenStack>
 
 @if (items.Count == 0) { <RadzenText>Keine offenen Vorschläge.</RadzenText> }
@@ -21,7 +26,16 @@
     <RadzenCard class="rz-mb-3">
         <RadzenRow Gap="1rem">
             <RadzenColumn Size="12" SizeLG="7">
-                <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0">@s.EmailMessage?.Date.ToString("g") · @(s.EmailMessage?.FromName) &lt;@s.EmailMessage?.From&gt;</RadzenText>
+                <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.25rem">
+                    <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0" Style="flex:1">@s.EmailMessage?.Date.ToString("g") · @(s.EmailMessage?.FromName) &lt;@s.EmailMessage?.From&gt;</RadzenText>
+                    <RadzenButton Icon="block" Text="Absender sperren" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" ButtonStyle="ButtonStyle.Danger"
+                                  title="Absender auf die Sperrliste setzen – neue E-Mails werden ignoriert" Click="@(() => Block(s, false))" />
+                    @if (s.EmailMessage != null && !MatchingService.IsFreeMail(s.EmailMessage.From))
+                    {
+                        <RadzenButton Icon="domain_disabled" Text="Domäne" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" ButtonStyle="ButtonStyle.Danger"
+                                      title="@($"Ganze Domäne @{MatchingService.Domain(s.EmailMessage.From)} sperren")" Click="@(() => Block(s, true))" />
+                    }
+                </RadzenStack>
                 <RadzenFormField Text="Ticket-Titel" Style="width:100%"><RadzenTextBox @bind-Value="s.SuggestedTitle" /></RadzenFormField>
                 <div class="qhd-mail-body rz-mt-2" style="max-height:220px"><pre style="white-space:pre-wrap;font-family:inherit;margin:0">@Short(s.EmailMessage?.BodyText)</pre></div>
                 @if (s.EmailMessage?.Attachments.Count > 0)
@@ -63,15 +77,50 @@
                 }
                 <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="0.5rem" class="rz-mt-3">
                     <RadzenButton Text="Ablehnen" ButtonStyle="ButtonStyle.Light" Click="@(() => Reject(s))" />
+                    <RadzenButton Icon="task_alt" Text="Als erledigt übernehmen" ButtonStyle="ButtonStyle.Secondary" Variant="Variant.Outlined"
+                                  title="Nur zur Dokumentation: Ticket wird direkt als erledigt angelegt, ohne Benachrichtigung" Click="@(() => Accept(s, true))" />
                     <RadzenButton Icon="check" Text="Ticket anlegen" ButtonStyle="ButtonStyle.Success" Click="@(() => Accept(s))" />
                 </RadzenStack>
+                <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" AlignItems="AlignItems.End" class="rz-mt-3 rz-pt-3" Style="border-top:1px solid var(--rz-base-300)">
+                    <RadzenFormField Text="…oder an bestehendes Ticket anhängen" Style="flex:1">
+                        <RadzenDropDown TValue="int?" Data="@TicketsFor(s)" TextProperty="Label" ValueProperty="Id" @bind-Value="st.TicketId"
+                                        AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" AllowClear="true"
+                                        Placeholder="Ticket wählen (Nr., Titel, Firma)" />
+                    </RadzenFormField>
+                    <RadzenButton Icon="link" Text="Anhängen" Disabled="@(st.TicketId == null)" Click="@(() => Attach(s))" />
+                </RadzenStack>
+                <RadzenText TextStyle="TextStyle.Caption">@(s.CompanyId != null ? "Offene Tickets der gewählten Firma zuerst; „Alle Tickets“ zeigt auch erledigte." : "Ohne Firmenauswahl werden alle offenen Tickets angezeigt.")
+                    <RadzenCheckBox @bind-Value="st.AllTickets" /> Alle Tickets
+                </RadzenText>
             </RadzenColumn>
         </RadzenRow>
     </RadzenCard>
 }
 
 @code {
-    class UiState { public bool CreateCompany = true; public bool CreateContact = true; }
+    class UiState { public bool CreateCompany = true; public bool CreateContact = true; public int? TicketId; public bool AllTickets; }
+    record TicketItem(int Id, string Label, int? CompanyId, bool Open);
+    List<TicketItem> tickets = new();
+
+    IEnumerable<TicketItem> TicketsFor(TicketSuggestion s)
+    {
+        var all = state[s.Id].AllTickets;
+        return tickets.Where(t => all || t.Open)
+            .OrderByDescending(t => s.CompanyId != null && t.CompanyId == s.CompanyId)
+            .ThenByDescending(t => t.Id);
+    }
+
+    async Task Attach(TicketSuggestion s)
+    {
+        try
+        {
+            var st = state[s.Id];
+            var t = await TicketSvc.AttachSuggestionAsync(s, st.TicketId!.Value, st.CreateContact, (await AuthState).User.UserId());
+            Toast.Notify(NotificationSeverity.Success, $"An {t.Number} angehängt", s.EmailMessage?.Subject);
+            await Load();
+        }
+        catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "Fehler", ex.Message); }
+    }
     [CascadingParameter] Task<AuthenticationState> AuthState { get; set; }
     List<TicketSuggestion> items = new();
     Dictionary<int, UiState> state = new();
@@ -93,6 +142,9 @@
         foreach (var i in items) if (!state.ContainsKey(i.Id)) state[i.Id] = new UiState { CreateCompany = !string.IsNullOrEmpty(i.NewCompanyName) };
         companies = await db.Companies.OrderBy(c => c.Name).ToListAsync();
         contacts = await db.Contacts.OrderBy(c => c.LastName).ToListAsync();
+        tickets = (await db.Tickets.Include(t => t.Company).OrderByDescending(t => t.Id).Take(1000).ToListAsync())
+            .Select(t => new TicketItem(t.Id, $"{t.Number} · {t.Title}{(t.Company != null ? " · " + t.Company.Name : "")}{(t.IsOpen ? "" : " (erledigt)")}", t.CompanyId, t.IsOpen))
+            .ToList();
     }
 
     void CompanyChanged(TicketSuggestion s)
@@ -103,13 +155,20 @@
 
     static string Short(string? t) => t == null ? "" : t.Length > 2000 ? t[..2000] + "…" : t;
 
-    async Task Accept(TicketSuggestion s)
+    async Task Accept(TicketSuggestion s, bool asClosed = false)
     {
         try
         {
             var st = state[s.Id];
-            var t = await TicketSvc.AcceptSuggestionAsync(s, st.CreateCompany, st.CreateContact, (await AuthState).User.UserId());
-            Nav.NavigateTo($"tickets/{t.Id}");
+            var t = await TicketSvc.AcceptSuggestionAsync(s, st.CreateCompany, st.CreateContact, (await AuthState).User.UserId(), asClosed);
+            if (asClosed)
+            {
+                // Auf der Vorschlagsliste bleiben, damit man zügig weiterarbeiten kann
+                Toast.Notify(new NotificationMessage { Severity = NotificationSeverity.Success, Summary = $"{t.Number} als erledigt dokumentiert",
+                    Detail = "Zum Öffnen klicken", Duration = 6000, Click = _ => Nav.NavigateTo($"tickets/{t.Id}") });
+                await Load();
+            }
+            else Nav.NavigateTo($"tickets/{t.Id}");
         }
         catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "Fehler", ex.Message); }
     }
@@ -121,6 +180,22 @@
         e!.Status = SuggestionStatus.Abgelehnt;
         await db.SaveChangesAsync();
         Events.RaiseData();
+    }
+
+    async Task Block(TicketSuggestion s, bool domain)
+    {
+        var from = s.EmailMessage?.From;
+        if (string.IsNullOrEmpty(from)) return;
+        var pattern = domain ? "@" + MatchingService.Domain(from) : from;
+        if (await Dialog.Confirm($"„{pattern}“ sperren? Neue E-Mails werden ignoriert, offene Vorschläge dieses Absenders abgelehnt. Die Sperre lässt sich unter „Regeln & Sperrliste“ wieder aufheben.",
+                "Absender sperren", new ConfirmOptions { OkButtonText = "Sperren", CancelButtonText = "Abbrechen" }) != true) return;
+        try
+        {
+            var n = await RuleSvc.BlockAsync(pattern, s.EmailMessage?.Subject);
+            Toast.Notify(NotificationSeverity.Success, $"{pattern} gesperrt", $"{n} Vorschlag/Vorschläge abgelehnt");
+            await Load();
+        }
+        catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "Fehler", ex.Message); }
     }
 
     async Task Poll()

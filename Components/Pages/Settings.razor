@@ -33,6 +33,14 @@
                 <RadzenColumn Size="12" SizeMD="6"><RadzenFormField Text="@(s.ImapPasswordEnc != null ? "Passwort (gespeichert – leer lassen = unverändert)" : "Passwort")" Style="width:100%"><RadzenPassword @bind-Value="imapPw" /></RadzenFormField></RadzenColumn>
                 <RadzenColumn Size="12" SizeMD="6"><RadzenFormField Text="Ordner" Style="width:100%"><RadzenTextBox @bind-Value="s.ImapFolder" /></RadzenFormField></RadzenColumn>
                 <RadzenColumn Size="12" SizeMD="6"><RadzenFormField Text="Abrufintervall (Minuten)" Style="width:100%"><RadzenNumeric TValue="int" @bind-Value="s.ImapPollMinutes" Min="1" /></RadzenFormField></RadzenColumn>
+                <RadzenColumn Size="12" SizeMD="6">
+                    <RadzenFormField Text="Mails verarbeiten ab (leer = ab erstem Abruf)" Style="width:100%">
+                        <RadzenDatePicker TValue="DateTime?" @bind-Value="s.ImapSinceDate" ShowTime="true" DateFormat="dd.MM.yyyy HH:mm" AllowClear="true" />
+                    </RadzenFormField>
+                </RadzenColumn>
+                <RadzenColumn Size="12" SizeMD="6">
+                    <RadzenText TextStyle="TextStyle.Caption" class="rz-pt-4">Der Gelesen-Status im Postfach wird nicht verändert. Die App merkt sich selbst, welche Mails sie schon verarbeitet hat.</RadzenText>
+                </RadzenColumn>
                 <RadzenColumn Size="12">
                     <RadzenText TextStyle="TextStyle.Caption">Letzter Abruf: @(s.ImapLastPoll?.ToString("g") ?? "—") @(s.ImapLastError != null ? " · Fehler: " + s.ImapLastError : "")</RadzenText>
                     <RadzenButton Text="Verbindung testen" Icon="wifi_tethering" Variant="Variant.Outlined" Click="TestImap" />

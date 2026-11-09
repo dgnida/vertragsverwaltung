@@ -6,21 +6,23 @@
 <PageTitle>Import</PageTitle>
 <RadzenText TextStyle="TextStyle.H4">Import</RadzenText>
 <RadzenText TextStyle="TextStyle.Body2">
-    CSV-Dateien (Trennzeichen ; oder ,, UTF-8, erste Zeile Spaltennamen) oder .eml-Dateien in das passende Feld ziehen.
+    CSV-Dateien (Trennzeichen ; oder ,, UTF-8, erste Zeile Spaltennamen), Excel-Dateien (.xlsx, erstes Tabellenblatt, erste Zeile Spaltennamen)
+    oder .eml-Dateien in das passende Feld ziehen.
     Erkannte Spalten – Firmen: Name, Domains, Telefon, Strasse, PLZ, Ort, Website, Notizen ·
-    Ansprechpartner: Firma, Anrede, Vorname, Nachname, Email, Telefon, Mobil, Position ·
-    Tickets: Titel, Beschreibung, Firma, Ansprechpartner (E-Mail), Status, Prioritaet, Kategorie, Faellig, Erstellt.
+    Ansprechpartner: Firma, Anrede, Vorname, Nachname, Email, Telefon, Mobil, Position, Username ·
+    Tickets: Titel, Beschreibung, Firma, Ansprechpartner (E-Mail), Status, Prioritaet, Kategorie, Faellig, Erstellt ·
+    Wissensdatenbank: Titel, Kategorie, Stichworte, Betreff, Text (Artikel mit gleichem Titel werden aktualisiert).
 </RadzenText>
 
 <RadzenRow Gap="1rem" class="rz-mt-4">
-    @foreach (var kind in new[] { "Firmen", "Ansprechpartner", "Tickets", "E-Mails (.eml)" })
+    @foreach (var kind in new[] { "Firmen", "Ansprechpartner", "Tickets", "Wissensdatenbank", "E-Mails (.eml)" })
     {
-        <RadzenColumn Size="12" SizeMD="6" SizeLG="3">
+        <RadzenColumn Size="12" SizeMD="6" SizeLG="4" SizeXL="2">
             <DropZone OnFile="@(a => Run(kind, a))">
                 <RadzenCard Style="min-height:160px;text-align:center" class="rz-p-6">
                     <RadzenIcon Icon="upload_file" Style="font-size:48px" />
                     <RadzenText TextStyle="TextStyle.H6">@kind</RadzenText>
-                    <RadzenText TextStyle="TextStyle.Caption">Datei hierher ziehen</RadzenText>
+                    <RadzenText TextStyle="TextStyle.Caption">@(kind.StartsWith("E-Mails") ? ".eml-Datei hierher ziehen" : "CSV oder Excel hierher ziehen")</RadzenText>
                 </RadzenCard>
             </DropZone>
         </RadzenColumn>
@@ -48,23 +50,17 @@
                 log.Insert(0, $"{a.FileName}: {(e == null ? "bereits vorhanden" : e.CompanyId != null ? "importiert und Firma zugeordnet" : "importiert (keine Firma erkannt)")}");
                 return;
             }
-            var text = DecodeText(a.Data);
+            var rows = ImportService.ParseFile(a.FileName, a.Data);
             var r = kind switch
             {
-                "Firmen" => await Importer.ImportCompaniesAsync(text),
-                "Ansprechpartner" => await Importer.ImportContactsAsync(text),
-                _ => await Importer.ImportTicketsAsync(text)
+                "Firmen" => await Importer.ImportCompaniesAsync(rows),
+                "Ansprechpartner" => await Importer.ImportContactsAsync(rows),
+                "Wissensdatenbank" => await Importer.ImportKnowledgeAsync(rows),
+                _ => await Importer.ImportTicketsAsync(rows)
             };
             log.Insert(0, $"{kind} – {a.FileName}: {r.Created} neu, {r.Updated} aktualisiert, {r.Skipped} übersprungen {string.Join("; ", r.Errors.Take(10))}");
             Toast.Notify(NotificationSeverity.Success, $"{kind} importiert", $"{r.Created} neu");
         }
         catch (Exception ex) { log.Insert(0, $"{a.FileName}: Fehler – {ex.Message}"); }
-    }
-
-    /// <summary>UTF-8, sonst Windows-1252 (Excel-CSV).</summary>
-    static string DecodeText(byte[] data)
-    {
-        try { return new System.Text.UTF8Encoding(false, true).GetString(data).TrimStart('﻿'); }
-        catch { return System.Text.Encoding.Latin1.GetString(data); }
     }
 }

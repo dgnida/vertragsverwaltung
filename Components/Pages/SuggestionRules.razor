@@ -1,0 +1,257 @@
+@page "/suggestion-rules"
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject SuggestionRuleService RuleSvc
+@inject NotificationService Toast
+@inject DialogService Dialog
+
+<PageTitle>Regeln & Sperrliste</PageTitle>
+<RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem" class="rz-mb-2">
+    <RadzenButton Icon="arrow_back" Variant="Variant.Text" Path="suggestions" title="Zurück zu den Ticket-Vorschlägen" />
+    <RadzenText TextStyle="TextStyle.H4" class="rz-mb-0">Regeln & Sperrliste für E-Mails</RadzenText>
+</RadzenStack>
+
+<RadzenTabs>
+    <Tabs>
+        <RadzenTabsItem Text="Zuordnungsregeln">
+            <RadzenText TextStyle="TextStyle.Body2">
+                Regeln werden von oben nach unten geprüft, die erste passende gewinnt und hat Vorrang vor der Zuordnung über die Absenderadresse.
+                Gilt nur für neue E-Mails ohne Bezug zu einem bestehenden Ticket.
+            </RadzenText>
+            <RadzenRow Gap="1rem">
+                <RadzenColumn Size="12" SizeMD="5">
+                    <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" class="rz-mb-2">
+                        <RadzenButton Icon="add" Text="Neue Regel" Size="ButtonSize.Small" Click="NewRule" />
+                    </RadzenStack>
+                    <RadzenDataGrid Data="rules" TItem="SuggestionRule" Density="Density.Compact" RowClick="@(a => current = Clone(a.Data))" Style="cursor:pointer">
+                        <Columns>
+                            <RadzenDataGridColumn Title="" Width="80px" Sortable="false">
+                                <Template Context="r">
+                                    <RadzenButton Icon="arrow_upward" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" Click="@(() => Move(r, -1))" @onclick:stopPropagation="true" />
+                                    <RadzenButton Icon="arrow_downward" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" Click="@(() => Move(r, 1))" @onclick:stopPropagation="true" />
+                                </Template>
+                            </RadzenDataGridColumn>
+                            <RadzenDataGridColumn Property="Name" Title="Regel">
+                                <Template Context="r"><span style="@(r.Enabled ? "" : "opacity:.5")">@r.Name</span></Template>
+                            </RadzenDataGridColumn>
+                            <RadzenDataGridColumn Title="Aktion" Width="140px">
+                                <Template Context="r">@(r.AutoCreateTicket ? (r.AutoClose ? "Ticket, erledigt" : "Ticket anlegen") : "Vorschlag")</Template>
+                            </RadzenDataGridColumn>
+                        </Columns>
+                    </RadzenDataGrid>
+                </RadzenColumn>
+                <RadzenColumn Size="12" SizeMD="7">
+                    @if (current != null)
+                    {
+                        <RadzenCard>
+                            <RadzenStack Gap="0.75rem">
+                                <RadzenStack Orientation="Orientation.Horizontal" Gap="1rem" AlignItems="AlignItems.Center">
+                                    <RadzenFormField Text="Name der Regel" Style="flex:1"><RadzenTextBox @bind-Value="current.Name" /></RadzenFormField>
+                                    <RadzenSwitch @bind-Value="current.Enabled" /> <span>aktiv</span>
+                                </RadzenStack>
+                                <RadzenText TextStyle="TextStyle.Subtitle2" class="rz-mb-0">Bedingung</RadzenText>
+                                <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" Wrap="FlexWrap.Wrap" AlignItems="AlignItems.End">
+                                    <RadzenFormField Text="Wenn" Style="min-width:200px">
+                                        <RadzenDropDown TValue="RuleSearchIn" @bind-Value="current.SearchIn" Data="searchIn" TextProperty="Text" ValueProperty="Value" />
+                                    </RadzenFormField>
+                                    <RadzenFormField Text="enthält" Style="min-width:240px">
+                                        <RadzenDropDown TValue="RuleMatchType" @bind-Value="current.MatchType" Data="matchTypes" TextProperty="Text" ValueProperty="Value" Change="@(_ => current.FieldName = null)" />
+                                    </RadzenFormField>
+                                    @if (current.MatchType == RuleMatchType.Schlagwort)
+                                    {
+                                        <RadzenFormField Text="Schlagwörter (durch ; getrennt)" Style="flex:1;min-width:220px"><RadzenTextBox @bind-Value="current.Keyword" /></RadzenFormField>
+                                    }
+                                    else
+                                    {
+                                        <RadzenFormField Text="Feld" Style="min-width:200px">
+                                            <RadzenDropDown TValue="string" @bind-Value="current.FieldName" TextProperty="Label" ValueProperty="Field"
+                                                            Data="@((current.MatchType == RuleMatchType.Firmenfeld ? SuggestionRuleService.CompanyFields : SuggestionRuleService.ContactFields).Select(f => new { f.Field, f.Label }))" />
+                                        </RadzenFormField>
+                                    }
+                                </RadzenStack>
+                                <RadzenFormField Text="@(current.MatchType == RuleMatchType.Schlagwort ? "dann Firma" : "nur bei Firma (leer = alle Firmen; vorgeschlagen wird die gefundene Firma)")" Style="width:100%">
+                                    <RadzenDropDown TValue="int?" @bind-Value="current.TargetCompanyId" Data="companies" TextProperty="Name" ValueProperty="Id" AllowClear="true"
+                                                    AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" />
+                                </RadzenFormField>
+                                <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0">@Hint</RadzenText>
+
+                                <RadzenText TextStyle="TextStyle.Subtitle2" class="rz-mb-0">Aktion</RadzenText>
+                                <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" AlignItems="AlignItems.Center">
+                                    <RadzenCheckBox @bind-Value="current.AutoCreateTicket" Name="auto" /><RadzenLabel Text="Ticket automatisch anlegen (ohne Ticket-Vorschlag)" Component="auto" />
+                                </RadzenStack>
+                                <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" AlignItems="AlignItems.Center" Style="padding-left:1.75rem">
+                                    <RadzenCheckBox @bind-Value="current.AutoClose" Disabled="!current.AutoCreateTicket" Name="close" /><RadzenLabel Text="direkt auf Erledigt setzen (nur Dokumentation, ohne Benachrichtigung)" Component="close" />
+                                </RadzenStack>
+                                <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" AlignItems="AlignItems.Center" Style="padding-left:1.75rem">
+                                    <RadzenCheckBox @bind-Value="current.CreateContact" Disabled="!current.AutoCreateTicket" Name="contact" /><RadzenLabel Text="unbekannten Absender als Ansprechpartner anlegen" Component="contact" />
+                                </RadzenStack>
+                                <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="0.5rem">
+                                    @if (current.Id != 0) { <RadzenButton Icon="delete" Text="Löschen" ButtonStyle="ButtonStyle.Danger" Variant="Variant.Outlined" Click="DeleteRule" /> }
+                                    <RadzenButton Icon="save" Text="Speichern" Click="SaveRule" />
+                                </RadzenStack>
+                            </RadzenStack>
+                        </RadzenCard>
+                    }
+                    else
+                    {
+                        <RadzenText>Regel auswählen oder neu anlegen. Beispiele: Betreff enthält „Wartungsvertrag“ → Firma X; Betreff enthält Firmenfeld „Notizen“ (z.B. Kundennummer) → gefundene Firma.</RadzenText>
+                    }
+                </RadzenColumn>
+            </RadzenRow>
+        </RadzenTabsItem>
+
+        <RadzenTabsItem Text="@($"Gesperrte Absender ({blacklist.Count})")">
+            <RadzenText TextStyle="TextStyle.Body2">
+                Neue E-Mails dieser Absender werden ignoriert und führen nicht zu Ticket-Vorschlägen. Antworten auf bestehende Tickets werden weiterhin zugeordnet.
+                Eine ganze Domäne sperren: „@@firma.de“ eingeben.
+            </RadzenText>
+            <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" AlignItems="AlignItems.End" class="rz-mb-2" Wrap="FlexWrap.Wrap">
+                <RadzenFormField Text="Adresse oder @@domäne" Style="min-width:260px"><RadzenTextBox @bind-Value="newPattern" /></RadzenFormField>
+                <RadzenFormField Text="Notiz" Style="min-width:260px;flex:1"><RadzenTextBox @bind-Value="newNote" /></RadzenFormField>
+                <RadzenButton Icon="block" Text="Sperren" Click="AddBlock" Disabled="@string.IsNullOrWhiteSpace(newPattern)" />
+            </RadzenStack>
+            <RadzenDataGrid @ref="blGrid" Data="blacklist" TItem="SenderBlacklistEntry" Density="Density.Compact" AllowFiltering="true" FilterMode="FilterMode.Simple"
+                            FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" AllowSorting="true" EditMode="DataGridEditMode.Single" RowUpdate="UpdateBlock">
+                <Columns>
+                    <RadzenDataGridColumn Property="Pattern" Title="Absender / Domäne">
+                        <EditTemplate Context="b"><RadzenTextBox @bind-Value="b.Pattern" Style="width:100%" /></EditTemplate>
+                    </RadzenDataGridColumn>
+                    <RadzenDataGridColumn Property="Note" Title="Notiz">
+                        <EditTemplate Context="b"><RadzenTextBox @bind-Value="b.Note" Style="width:100%" /></EditTemplate>
+                    </RadzenDataGridColumn>
+                    <RadzenDataGridColumn Property="CreatedAt" Title="Gesperrt am" FormatString="{0:g}" Width="160px" />
+                    <RadzenDataGridColumn Title="" Width="130px" Sortable="false" Filterable="false" TextAlign="TextAlign.Right">
+                        <Template Context="b">
+                            <RadzenButton Icon="edit" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" title="Bearbeiten" Click="@(() => blGrid.EditRow(b))" />
+                            <RadzenButton Icon="lock_open" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" ButtonStyle="ButtonStyle.Danger" title="Sperre aufheben" Click="@(() => Unblock(b))" />
+                        </Template>
+                        <EditTemplate Context="b">
+                            <RadzenButton Icon="check" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" Click="@(() => blGrid.UpdateRow(b))" />
+                            <RadzenButton Icon="close" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" Click="@(async () => { blGrid.CancelEditRow(b); await Load(); })" />
+                        </EditTemplate>
+                    </RadzenDataGridColumn>
+                </Columns>
+            </RadzenDataGrid>
+        </RadzenTabsItem>
+    </Tabs>
+</RadzenTabs>
+
+@code {
+    List<SuggestionRule> rules = new();
+    List<SenderBlacklistEntry> blacklist = new();
+    List<Company> companies = new();
+    SuggestionRule? current;
+    RadzenDataGrid<SenderBlacklistEntry> blGrid;
+    string? newPattern, newNote;
+
+    static readonly object[] searchIn =
+    {
+        new { Text = "der Betreff", Value = RuleSearchIn.Betreff },
+        new { Text = "Betreff oder Text", Value = RuleSearchIn.BetreffUndText },
+        new { Text = "der Absender (Name/Adresse)", Value = RuleSearchIn.Absender },
+    };
+    static readonly object[] matchTypes =
+    {
+        new { Text = "ein Schlagwort", Value = RuleMatchType.Schlagwort },
+        new { Text = "den Inhalt eines Firmenfelds", Value = RuleMatchType.Firmenfeld },
+        new { Text = "den Inhalt eines Ansprechpartnerfelds", Value = RuleMatchType.Ansprechpartnerfeld },
+    };
+
+    string Hint => current?.MatchType switch
+    {
+        RuleMatchType.Schlagwort => "Groß-/Kleinschreibung egal; ein Schlagwort genügt.",
+        RuleMatchType.Firmenfeld => "Vorgeschlagen wird die Firma, deren Feldinhalt im Text vorkommt. Mehrere Werte im Feld (durch ; , oder Zeilenumbruch getrennt) werden einzeln geprüft, Werte unter 3 Zeichen ignoriert.",
+        RuleMatchType.Ansprechpartnerfeld => "Vorgeschlagen werden der gefundene Ansprechpartner und seine Firma.",
+        _ => ""
+    };
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    async Task Load()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        rules = await db.SuggestionRules.OrderBy(r => r.SortOrder).ThenBy(r => r.Id).ToListAsync();
+        blacklist = await db.SenderBlacklist.OrderBy(b => b.Pattern).ToListAsync();
+        companies = await db.Companies.OrderBy(c => c.Name).ToListAsync();
+    }
+
+    static SuggestionRule Clone(SuggestionRule r) => new()
+    {
+        Id = r.Id, Name = r.Name, SortOrder = r.SortOrder, Enabled = r.Enabled, SearchIn = r.SearchIn, MatchType = r.MatchType, Keyword = r.Keyword,
+        FieldName = r.FieldName, TargetCompanyId = r.TargetCompanyId, AutoCreateTicket = r.AutoCreateTicket, AutoClose = r.AutoClose, CreateContact = r.CreateContact
+    };
+
+    void NewRule() => current = new SuggestionRule { SortOrder = rules.Count == 0 ? 0 : rules.Max(r => r.SortOrder) + 1 };
+
+    async Task SaveRule()
+    {
+        var r = current!;
+        if (r.MatchType == RuleMatchType.Schlagwort && (string.IsNullOrWhiteSpace(r.Keyword) || r.TargetCompanyId == null))
+        { Toast.Notify(NotificationSeverity.Warning, "Unvollständig", "Bitte Schlagwort und Firma angeben."); return; }
+        if (r.MatchType != RuleMatchType.Schlagwort && string.IsNullOrEmpty(r.FieldName))
+        { Toast.Notify(NotificationSeverity.Warning, "Unvollständig", "Bitte ein Feld wählen."); return; }
+        if (!r.AutoCreateTicket) { r.AutoClose = false; r.CreateContact = false; }
+        await using var db = await DbFactory.CreateDbContextAsync();
+        if (r.Id == 0) db.SuggestionRules.Add(r); else db.SuggestionRules.Update(r);
+        await db.SaveChangesAsync();
+        Toast.Notify(NotificationSeverity.Success, "Regel gespeichert", r.Name);
+        current = Clone(r);
+        await Load();
+    }
+
+    async Task DeleteRule()
+    {
+        if (await Dialog.Confirm($"Regel „{current!.Name}“ löschen?", "Löschen", new ConfirmOptions { OkButtonText = "Löschen", CancelButtonText = "Abbrechen" }) != true) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        db.SuggestionRules.Remove((await db.SuggestionRules.FindAsync(current.Id))!);
+        await db.SaveChangesAsync();
+        current = null;
+        await Load();
+    }
+
+    async Task Move(SuggestionRule r, int dir)
+    {
+        var i = rules.IndexOf(r); var j = i + dir;
+        if (j < 0 || j >= rules.Count) return;
+        (rules[i], rules[j]) = (rules[j], rules[i]);
+        await using var db = await DbFactory.CreateDbContextAsync();
+        for (int k = 0; k < rules.Count; k++)
+        {
+            var e = await db.SuggestionRules.FindAsync(rules[k].Id);
+            if (e != null) e.SortOrder = k;
+        }
+        await db.SaveChangesAsync();
+        await Load();
+    }
+
+    async Task AddBlock()
+    {
+        try
+        {
+            var n = await RuleSvc.BlockAsync(newPattern!, newNote);
+            Toast.Notify(NotificationSeverity.Success, "Absender gesperrt", n > 0 ? $"{n} offene(r) Vorschlag/Vorschläge abgelehnt" : null);
+            newPattern = newNote = null;
+            await Load();
+        }
+        catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "Fehler", ex.Message); }
+    }
+
+    async Task UpdateBlock(SenderBlacklistEntry b)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var e = await db.SenderBlacklist.FindAsync(b.Id);
+        if (e == null) return;
+        e.Pattern = SuggestionRuleService.NormalizePattern(b.Pattern);
+        e.Note = b.Note;
+        await db.SaveChangesAsync();
+        await Load();
+    }
+
+    async Task Unblock(SenderBlacklistEntry b)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var e = await db.SenderBlacklist.FindAsync(b.Id);
+        if (e != null) { db.SenderBlacklist.Remove(e); await db.SaveChangesAsync(); }
+        Toast.Notify(NotificationSeverity.Info, "Sperre aufgehoben", b.Pattern);
+        await Load();
+    }
+}

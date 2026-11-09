@@ -43,6 +43,8 @@ public class Contact
     public string? Phone { get; set; }
     public string? Mobile { get; set; }
     public string? Position { get; set; }
+    /// <summary>Benutzername des Ansprechpartners (z.B. Login in Kundensystemen); auch für Zuordnungsregeln.</summary>
+    public string? Username { get; set; }
     public string FullName => $"{FirstName} {LastName}".Trim();
 }
 
@@ -215,6 +217,11 @@ public class AppSettings
     public string? ImapFolder { get; set; } = "INBOX";
     public int ImapPollMinutes { get; set; } = 2;
     public DateTime? ImapLastPoll { get; set; }
+    /// <summary>Nur Mails ab diesem Zeitpunkt werden verarbeitet (leer = ab erstem Abruf).</summary>
+    public DateTime? ImapSinceDate { get; set; }
+    /// <summary>Höchste bereits verarbeitete IMAP-UID (statt Gelesen-Markierung).</summary>
+    public long? ImapLastUid { get; set; }
+    public long? ImapUidValidity { get; set; }
     public string? ImapLastError { get; set; }
     // KI
     public AiProvider AiProvider { get; set; } = AiProvider.Anthropic;
@@ -230,4 +237,48 @@ public class AppSettings
     /// <summary>{number}/{extension} werden ersetzt. http(s)â€¦ = serverseitiger GET, sonst Link (z.B. tel:{number}).</summary>
     public string? ClickToCallTemplate { get; set; } = "tel:{number}";
     public string? DefaultTicketTitle { get; set; } = "Support-Ticket";
+}
+
+/// <summary>Gesperrter Absender: vollständige Adresse (max@firma.de) oder ganze Domäne (@firma.de).</summary>
+public class SenderBlacklistEntry
+{
+    public int Id { get; set; }
+    [Required] public string Pattern { get; set; } = "";
+    public string? Note { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
+}
+
+public enum RuleMatchType
+{
+    /// <summary>Text enthält ein festes Schlagwort -> Zielfirma.</summary>
+    Schlagwort,
+    /// <summary>Text enthält den Inhalt eines Firmenfelds -> diese Firma.</summary>
+    Firmenfeld,
+    /// <summary>Text enthält den Inhalt eines Ansprechpartnerfelds -> dessen Firma/Ansprechpartner.</summary>
+    Ansprechpartnerfeld
+}
+
+public enum RuleSearchIn { Betreff, BetreffUndText, Absender }
+
+/// <summary>Zuordnungsregel für eingehende E-Mails (ähnlich Outlook-Regeln). Erste passende Regel (nach Reihenfolge) gewinnt.</summary>
+public class SuggestionRule
+{
+    public int Id { get; set; }
+    [Required] public string Name { get; set; } = "Neue Regel";
+    public int SortOrder { get; set; }
+    public bool Enabled { get; set; } = true;
+    public RuleSearchIn SearchIn { get; set; } = RuleSearchIn.Betreff;
+    public RuleMatchType MatchType { get; set; } = RuleMatchType.Schlagwort;
+    /// <summary>Schlagwörter, durch ; getrennt (eines genügt).</summary>
+    public string? Keyword { get; set; }
+    /// <summary>Feldname bei Firmen-/Ansprechpartnerfeld-Regeln (z.B. "Name", "Notes", "LastName").</summary>
+    public string? FieldName { get; set; }
+    public int? TargetCompanyId { get; set; }
+    public Company? TargetCompany { get; set; }
+    /// <summary>Ticket direkt anlegen statt Vorschlag.</summary>
+    public bool AutoCreateTicket { get; set; }
+    /// <summary>Automatisch angelegtes Ticket direkt auf Erledigt setzen.</summary>
+    public bool AutoClose { get; set; }
+    /// <summary>Unbekannten Absender bei automatischer Übernahme als Ansprechpartner anlegen.</summary>
+    public bool CreateContact { get; set; }
 }

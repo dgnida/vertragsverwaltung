@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using QuickHelpDesk.Data;
 using QuickHelpDesk.Models;
@@ -62,11 +63,13 @@ public class ImportService(IDbContextFactory<ApplicationDbContext> dbf, AppEvent
         return null;
     }
 
-    public async Task<ImportResult> ImportCompaniesAsync(string csv)
+    public Task<ImportResult> ImportCompaniesAsync(string csv) => ImportCompaniesAsync(ParseCsv(csv));
+
+    public async Task<ImportResult> ImportCompaniesAsync(List<Dictionary<string, string>> rows)
     {
         await using var db = await dbf.CreateDbContextAsync();
         int c = 0, u = 0, s = 0; var err = new List<string>();
-        foreach (var r in ParseCsv(csv))
+        foreach (var r in rows)
         {
             var name = Get(r, "name", "firma", "firmenname", "company");
             if (name == null) { s++; continue; }
@@ -87,11 +90,13 @@ public class ImportService(IDbContextFactory<ApplicationDbContext> dbf, AppEvent
         return new(c, u, s, err);
     }
 
-    public async Task<ImportResult> ImportContactsAsync(string csv, int? fixedCompanyId = null)
+    public Task<ImportResult> ImportContactsAsync(string csv, int? fixedCompanyId = null) => ImportContactsAsync(ParseCsv(csv), fixedCompanyId);
+
+    public async Task<ImportResult> ImportContactsAsync(List<Dictionary<string, string>> rows, int? fixedCompanyId = null)
     {
         await using var db = await dbf.CreateDbContextAsync();
         int c = 0, u = 0, s = 0; var err = new List<string>();
-        foreach (var r in ParseCsv(csv))
+        foreach (var r in rows)
         {
             var last = Get(r, "nachname", "name", "lastname", "last name");
             if (last == null) { s++; continue; }
@@ -114,17 +119,18 @@ public class ImportService(IDbContextFactory<ApplicationDbContext> dbf, AppEvent
             ct.Phone = Get(r, "telefon", "phone", "tel") ?? ct.Phone;
             ct.Mobile = Get(r, "mobil", "handy", "mobile") ?? ct.Mobile;
             ct.Position = Get(r, "position", "funktion", "title") ?? ct.Position;
+            ct.Username = Get(r, "username", "benutzername", "benutzer", "login", "user") ?? ct.Username;
         }
         await db.SaveChangesAsync();
         events.RaiseData();
         return new(c, u, s, err);
     }
 
-    public async Task<ImportResult> ImportTicketsAsync(string csv)
+    public async Task<ImportResult> ImportTicketsAsync(List<Dictionary<string, string>> rows)
     {
         await using var db = await dbf.CreateDbContextAsync();
         int c = 0, s = 0; var err = new List<string>();
-        foreach (var r in ParseCsv(csv))
+        foreach (var r in rows)
         {
             var title = Get(r, "titel", "title", "betreff", "subject");
             if (title == null) { s++; continue; }
@@ -143,5 +149,148 @@ public class ImportService(IDbContextFactory<ApplicationDbContext> dbf, AppEvent
         await db.SaveChangesAsync();
         events.RaiseData();
         return new(c, 0, s, err);
+    }
+
+    /// <summary>Wissensdatenbank: Titel, Kategorie, Stichworte, Betreff, Text. Vorhandene Artikel (gleicher Titel) werden aktualisiert.</summary>
+    public async Task<ImportResult> ImportKnowledgeAsync(List<Dictionary<string, string>> rows)
+    {
+        await using var db = await dbf.CreateDbContextAsync();
+        int c = 0, u = 0, s = 0; var err = new List<string>();
+        foreach (var r in rows)
+        {
+            var title = Get(r, "titel", "title", "name", "überschrift");
+            if (title == null) { s++; continue; }
+            var a = await db.KnowledgeArticles.FirstOrDefaultAsync(x => x.Title == title);
+            if (a == null) { a = new KnowledgeArticle { Title = title }; db.KnowledgeArticles.Add(a); c++; } else u++;
+            a.Category = Get(r, "kategorie", "category", "rubrik") ?? a.Category;
+            a.Keywords = Get(r, "stichworte", "stichwörter", "schlagworte", "keywords", "tags") ?? a.Keywords;
+            a.Subject = Get(r, "betreff", "subject") ?? a.Subject;
+            var body = Get(r, "text", "inhalt", "body", "beschreibung", "antwort", "content");
+            if (body != null) a.Body = Regex.IsMatch(body, @"<\w+[^>]*>") ? body : TextToHtml(body);
+            a.UpdatedAt = DateTime.Now;
+        }
+        await db.SaveChangesAsync();
+        events.RaiseData();
+        return new(c, u, s, err);
+    }
+
+    static string TextToHtml(string t) =>
+        string.Join("", System.Net.WebUtility.HtmlEncode(t.Replace("\r\n", "\n"))
+            .Split("\n\n").Select(p => $"<p>{p.Replace("\n", "<br>")}</p>"));
+
+    /// <summary>Liest CSV oder Excel (.xlsx) anhand Dateiname/Inhalt.</summary>
+    public static List<Dictionary<string, string>> ParseFile(string fileName, byte[] data)
+    {
+        bool isZip = data.Length > 4 && data[0] == (byte)'P' && data[1] == (byte)'K';
+        if (isZip) return XlsxReader.Read(data);
+        if (fileName.EndsWith(".xls", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Das alte Excel-Format .xls wird nicht unterstützt – bitte in Excel als .xlsx speichern.");
+        return ParseCsv(DecodeText(data));
+    }
+
+    /// <summary>UTF-8, sonst Windows-1252 (Excel-CSV).</summary>
+    public static string DecodeText(byte[] data)
+    {
+        try { return new UTF8Encoding(false, true).GetString(data).TrimStart('﻿'); }
+        catch { return Encoding.Latin1.GetString(data); }
+    }
+}
+
+/// <summary>Minimaler .xlsx-Leser (erstes Tabellenblatt, erste nicht leere Zeile = Spaltenüberschriften) ohne Fremdbibliothek.</summary>
+public static class XlsxReader
+{
+    static readonly System.Xml.Linq.XNamespace M = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    static readonly System.Xml.Linq.XNamespace R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    static readonly System.Xml.Linq.XNamespace PR = "http://schemas.openxmlformats.org/package/2006/relationships";
+
+    public static List<Dictionary<string, string>> Read(byte[] data)
+    {
+        using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(data), System.IO.Compression.ZipArchiveMode.Read);
+        System.Xml.Linq.XDocument? Load(string path)
+        {
+            var e = zip.Entries.FirstOrDefault(x => x.FullName.Equals(path, StringComparison.OrdinalIgnoreCase));
+            if (e == null) return null;
+            using var s = e.Open();
+            return System.Xml.Linq.XDocument.Load(s);
+        }
+
+        var shared = Load("xl/sharedStrings.xml")?.Root?.Elements(M + "si")
+            .Select(si => string.Concat(si.Descendants(M + "t").Select(t => t.Value))).ToList() ?? new();
+
+        // Zellstile mit Datums-Zahlenformat erkennen
+        var dateStyles = new HashSet<int>();
+        var styles = Load("xl/styles.xml");
+        if (styles?.Root != null)
+        {
+            var customDate = styles.Root.Element(M + "numFmts")?.Elements(M + "numFmt")
+                .Where(f => Regex.IsMatch(Regex.Replace((string?)f.Attribute("formatCode") ?? "", "\\[.*?\\]|\".*?\"", ""), "[dmyhsDMYHSjJtT]"))
+                .Select(f => (int?)f.Attribute("numFmtId") ?? -1).ToHashSet() ?? new HashSet<int>();
+            var xfs = styles.Root.Element(M + "cellXfs")?.Elements(M + "xf").ToList() ?? new();
+            for (int i = 0; i < xfs.Count; i++)
+            {
+                var id = (int?)xfs[i].Attribute("numFmtId") ?? 0;
+                if ((id >= 14 && id <= 22) || (id >= 45 && id <= 47) || customDate.Contains(id)) dateStyles.Add(i);
+            }
+        }
+
+        // Erstes Tabellenblatt über workbook.xml + Relationen ermitteln
+        var sheetPath = "xl/worksheets/sheet1.xml";
+        var rid = (string?)Load("xl/workbook.xml")?.Root?.Element(M + "sheets")?.Elements(M + "sheet").FirstOrDefault()?.Attribute(R + "id");
+        var target = (string?)Load("xl/_rels/workbook.xml.rels")?.Root?.Elements(PR + "Relationship")
+            .FirstOrDefault(r => (string?)r.Attribute("Id") == rid)?.Attribute("Target");
+        if (!string.IsNullOrEmpty(target)) sheetPath = target.StartsWith('/') ? target.TrimStart('/') : "xl/" + target;
+        var sheet = Load(sheetPath) ?? throw new InvalidOperationException("Kein Tabellenblatt in der Excel-Datei gefunden.");
+
+        var de = CultureInfo.GetCultureInfo("de-DE");
+        var table = new List<Dictionary<int, string>>();
+        foreach (var row in sheet.Descendants(M + "row"))
+        {
+            var cells = new Dictionary<int, string>();
+            int next = 0;
+            foreach (var c in row.Elements(M + "c"))
+            {
+                var col = ColumnIndex((string?)c.Attribute("r")) ?? next;
+                next = col + 1;
+                var type = (string?)c.Attribute("t");
+                var v = c.Element(M + "v")?.Value;
+                string val;
+                if (type == "s") val = int.TryParse(v, out var si) && si < shared.Count ? shared[si] : "";
+                else if (type == "inlineStr") val = string.Concat(c.Descendants(M + "t").Select(t => t.Value));
+                else if (type == "b") val = v == "1" ? "ja" : "nein";
+                else if ((type == null || type == "n") && v != null && double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var num))
+                {
+                    if (int.TryParse((string?)c.Attribute("s"), out var st) && dateStyles.Contains(st))
+                    {
+                        var dt = DateTime.FromOADate(num);
+                        val = dt.TimeOfDay == TimeSpan.Zero ? dt.ToString("dd.MM.yyyy") : dt.ToString("dd.MM.yyyy HH:mm");
+                    }
+                    else val = num.ToString(de); // PLZ, Nummern ohne wissenschaftliche Notation
+                }
+                else val = v ?? "";
+                cells[col] = val;
+            }
+            table.Add(cells);
+        }
+        var headerIdx = table.FindIndex(r => r.Values.Any(v => !string.IsNullOrWhiteSpace(v)));
+        if (headerIdx < 0) return new();
+        var header = table[headerIdx].ToDictionary(k => k.Key, k => k.Value.Trim().ToLowerInvariant());
+        var result = new List<Dictionary<string, string>>();
+        foreach (var r in table.Skip(headerIdx + 1))
+        {
+            if (r.Values.All(string.IsNullOrWhiteSpace)) continue;
+            var d = new Dictionary<string, string>();
+            foreach (var (col, name) in header)
+                if (!string.IsNullOrEmpty(name) && !d.ContainsKey(name)) d[name] = r.TryGetValue(col, out var v) ? v.Trim() : "";
+            result.Add(d);
+        }
+        return result;
+    }
+
+    static int? ColumnIndex(string? cellRef)
+    {
+        if (string.IsNullOrEmpty(cellRef)) return null;
+        int n = 0, i = 0;
+        for (; i < cellRef.Length && char.IsLetter(cellRef[i]); i++) n = n * 26 + (char.ToUpperInvariant(cellRef[i]) - 'A' + 1);
+        return i == 0 ? null : n - 1;
     }
 }

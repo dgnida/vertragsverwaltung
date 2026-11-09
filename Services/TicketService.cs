@@ -30,8 +30,44 @@ public class TicketService(IDbContextFactory<ApplicationDbContext> dbf, Settings
         return t;
     }
 
+    /// <summary>Vorschlag an ein bestehendes Ticket anhängen (E-Mail wird Teil des Ticket-Verlaufs).</summary>
+    public async Task<Ticket> AttachSuggestionAsync(TicketSuggestion sug, int ticketId, bool createContact, string? userId)
+    {
+        await using var db = await dbf.CreateDbContextAsync();
+        var s = await db.TicketSuggestions.Include(x => x.EmailMessage).FirstAsync(x => x.Id == sug.Id);
+        var t = await db.Tickets.FirstAsync(x => x.Id == ticketId);
+
+        // Absender ggf. als Ansprechpartner der Ticket-Firma aufnehmen
+        int? contactId = sug.ContactId;
+        if (contactId == null && createContact && t.CompanyId != null && !string.IsNullOrWhiteSpace(sug.NewContactLastName))
+        {
+            var ct = new Contact
+            {
+                CompanyId = t.CompanyId.Value, FirstName = sug.NewContactFirstName, LastName = sug.NewContactLastName!,
+                Email = sug.NewContactEmail, Phone = sug.NewContactPhone
+            };
+            db.Contacts.Add(ct);
+            await db.SaveChangesAsync();
+            contactId = ct.Id;
+        }
+
+        if (s.EmailMessage != null) { s.EmailMessage.TicketId = t.Id; s.EmailMessage.CompanyId = t.CompanyId; }
+        if (!t.IsOpen || t.Status == TicketStatus.Wartend) { t.Status = TicketStatus.InBearbeitung; t.ClosedAt = null; }
+        t.ContactId ??= contactId;
+        s.Status = SuggestionStatus.Angenommen;
+        s.CreatedTicketId = t.Id;
+        s.CompanyId = t.CompanyId; s.ContactId = contactId;
+        await db.SaveChangesAsync();
+
+        if (t.AssignedUserId != null && t.AssignedUserId != userId)
+            await notify.NotifyAsync(t.AssignedUserId, $"Neue E-Mail zu {t.Number}", s.EmailMessage?.Subject, $"tickets/{t.Id}");
+        events.RaiseData();
+        return t;
+    }
+
     /// <summary>Vorschlag annehmen: ggf. Firma/Ansprechpartner anlegen, Ticket erzeugen und E-Mail verknüpfen.</summary>
-    public async Task<Ticket> AcceptSuggestionAsync(TicketSuggestion sug, bool createCompany, bool createContact, string? userId)
+    /// <param name="asClosed">true = nur zur Dokumentation übernehmen: Ticket wird direkt als erledigt angelegt.</param>
+    public async Task<Ticket> AcceptSuggestionAsync(TicketSuggestion sug, bool createCompany, bool createContact, string? userId, bool asClosed = false)
     {
         await using var db = await dbf.CreateDbContextAsync();
         var s = await db.TicketSuggestions.Include(x => x.EmailMessage).FirstAsync(x => x.Id == sug.Id);
@@ -63,8 +99,9 @@ public class TicketService(IDbContextFactory<ApplicationDbContext> dbf, Settings
             Title = string.IsNullOrWhiteSpace(sug.SuggestedTitle) ? "Support-Ticket" : sug.SuggestedTitle!,
             Description = s.EmailMessage?.BodyText,
             CompanyId = companyId, ContactId = contactId, Source = TicketSource.Email,
-            AssignedUserId = company?.PrimarySupportUserId ?? userId
+            AssignedUserId = asClosed ? userId : company?.PrimarySupportUserId ?? userId
         };
+        if (asClosed) { t.Status = TicketStatus.Erledigt; t.ClosedAt = DateTime.Now; }
         db.Tickets.Add(t);
         await db.SaveChangesAsync();
         if (s.EmailMessage != null) { s.EmailMessage.TicketId = t.Id; s.EmailMessage.CompanyId = companyId; }

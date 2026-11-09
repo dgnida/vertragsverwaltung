@@ -25,8 +25,27 @@ public class SettingsService(IDbContextFactory<ApplicationDbContext> dbf, IDataP
     public async Task SaveAsync(AppSettings s)
     {
         await using var db = await dbf.CreateDbContextAsync();
+        // Abrufstatus gehört dem Hintergrunddienst – aktuellen Stand aus der DB übernehmen
+        var cur = await db.Settings.AsNoTracking().FirstOrDefaultAsync(x => x.Id == 1);
+        if (cur != null)
+        {
+            s.ImapLastUid = cur.ImapLastUid; s.ImapUidValidity = cur.ImapUidValidity;
+            s.ImapLastPoll = cur.ImapLastPoll; s.ImapLastError = cur.ImapLastError;
+        }
         db.Settings.Update(s);
         await db.SaveChangesAsync();
+    }
+
+    /// <summary>Speichert nur den Abrufstatus, damit parallel geänderte Einstellungen nicht überschrieben werden.</summary>
+    public async Task SavePollStateAsync(AppSettings s)
+    {
+        await using var db = await dbf.CreateDbContextAsync();
+        await db.Settings.Where(x => x.Id == 1).ExecuteUpdateAsync(u => u
+            .SetProperty(x => x.ImapLastPoll, s.ImapLastPoll)
+            .SetProperty(x => x.ImapLastError, s.ImapLastError)
+            .SetProperty(x => x.ImapLastUid, s.ImapLastUid)
+            .SetProperty(x => x.ImapUidValidity, s.ImapUidValidity)
+            .SetProperty(x => x.ImapSinceDate, s.ImapSinceDate));
     }
 
     public string? Protect(string? plain) => string.IsNullOrEmpty(plain) ? null : _p.Protect(plain);

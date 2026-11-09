@@ -31,7 +31,8 @@ public class EmailDraft
 }
 
 public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, SettingsService settings,
-    MatchingService matcher, NotificationHub notify, AppEvents events, ILogger<MailService> log)
+    MatchingService matcher, NotificationHub notify, AppEvents events, ILogger<MailService> log,
+    SuggestionRuleService rules, TicketService tickets)
 {
     static string SmtpLogin(AppSettings s) => (string.IsNullOrWhiteSpace(s.SmtpUser) ? s.SenderAddress : s.SmtpUser)!.Trim();
 
@@ -123,13 +124,27 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
             imap.AuthenticationMechanisms.Remove("NTLM"); imap.AuthenticationMechanisms.Remove("GSSAPI");
             await imap.AuthenticateAsync(s.ImapUser?.Trim(), settings.Unprotect(s.ImapPasswordEnc) ?? "", ct);
             var folder = string.IsNullOrEmpty(s.ImapFolder) || s.ImapFolder == "INBOX" ? imap.Inbox : await imap.GetFolderAsync(s.ImapFolder, ct);
-            await folder.OpenAsync(FolderAccess.ReadWrite, ct);
-            foreach (var uid in await folder.SearchAsync(SearchQuery.NotSeen, ct))
+            // Nur lesend öffnen: der Gelesen-Status im Postfach bleibt unverändert (gemeinsam genutzte Postfächer).
+            await folder.OpenAsync(FolderAccess.ReadOnly, ct);
+
+            // Startdatum: ohne Angabe gilt "ab erstem Abruf" – alte Mails werden nicht zu Vorschlägen.
+            s.ImapSinceDate ??= DateTime.Now;
+            // UIDVALIDITY geändert (Ordner neu aufgebaut) -> UID-Merker verwerfen; Duplikate verhindert die Message-ID-Prüfung.
+            if (s.ImapUidValidity != folder.UidValidity) { s.ImapUidValidity = folder.UidValidity; s.ImapLastUid = null; }
+
+            SearchQuery query = SearchQuery.DeliveredAfter(s.ImapSinceDate.Value.Date.AddDays(-1));
+            if (s.ImapLastUid is long last)
+                query = query.And(SearchQuery.Uids(new UniqueIdRange(new UniqueId((uint)last + 1), UniqueId.MaxValue)));
+
+            foreach (var uid in (await folder.SearchAsync(query, ct)).OrderBy(u => u.Id))
             {
-                var m = await folder.GetMessageAsync(uid, ct);
-                await ProcessIncomingAsync(m, null);
-                await folder.AddFlagsAsync(uid, MessageFlags.Seen, true, ct);
-                count++;
+                if (s.ImapLastUid is long l && uid.Id <= l) continue; // "n:*" liefert ggf. die letzte bekannte Mail
+                var m = await folder.GetMessageAsync(uid, ct); // MailKit lädt per BODY.PEEK -> kein \Seen
+                if (m.Date == DateTimeOffset.MinValue || m.Date.LocalDateTime >= s.ImapSinceDate.Value)
+                {
+                    if (await ProcessIncomingAsync(m, null) != null) count++;
+                }
+                s.ImapLastUid = uid.Id;
             }
             await imap.DisconnectAsync(true, ct);
             s.ImapLastError = null;
@@ -140,7 +155,7 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
             s.ImapLastError = ex.Message;
         }
         s.ImapLastPoll = DateTime.Now;
-        await settings.SaveAsync(s);
+        await settings.SavePollStateAsync(s);
         return count;
     }
 
@@ -186,7 +201,24 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
             }
         }
 
+        // Gesperrte Absender: neue Mails (ohne Bezug zu einem bestehenden Ticket) werden ignoriert
+        if (ticketId == null && createSuggestion && await rules.IsBlacklistedAsync(e.From))
+        {
+            log.LogInformation("E-Mail von gesperrtem Absender {From} ignoriert", e.From);
+            return null;
+        }
+
         var match = await matcher.MatchEmailAsync(e.From);
+        // Zuordnungsregeln haben Vorrang vor der Absender-Zuordnung
+        var hit = ticketId == null && createSuggestion && forcedCompanyId == null
+            ? await rules.EvaluateAsync(e.From, e.FromName, e.Subject, e.BodyText) : null;
+        if (hit != null)
+        {
+            var contact = hit.ContactId != null ? await db.Contacts.FindAsync(hit.ContactId)
+                : match.Contact?.CompanyId == hit.CompanyId ? match.Contact
+                : await db.Contacts.FirstOrDefaultAsync(c => c.CompanyId == hit.CompanyId && c.Email != null && c.Email.ToLower() == e.From.ToLower());
+            match = new MatchingService.MatchResult(hit.CompanyId != null ? await db.Companies.FindAsync(hit.CompanyId) : null, contact);
+        }
         e.CompanyId = forcedCompanyId ?? match.Company?.Id;
         e.TicketId = ticketId;
         db.Emails.Add(e);
@@ -223,7 +255,16 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
             sug.NotifyUserId = notifyUser;
             db.TicketSuggestions.Add(sug);
             await db.SaveChangesAsync();
-            await notify.NotifyPrimaryOrAllAsync(notifyUser, "Neuer Ticket-Vorschlag", $"{e.FromName ?? e.From}: {e.Subject}", "suggestions");
+            if (hit != null && hit.Rule.AutoCreateTicket && sug.CompanyId != null)
+            {
+                // Regel mit automatischer Übernahme: Ticket direkt anlegen (optional sofort erledigt)
+                var t = await tickets.AcceptSuggestionAsync(sug, createCompany: false, createContact: hit.Rule.CreateContact, userId: null, asClosed: hit.Rule.AutoClose);
+                if (!hit.Rule.AutoClose)
+                    await notify.NotifyPrimaryOrAllAsync(t.AssignedUserId, $"Neues Ticket {t.Number} (Regel „{hit.Rule.Name}“)", $"{e.FromName ?? e.From}: {e.Subject}", $"tickets/{t.Id}");
+                e.TicketId = t.Id;
+            }
+            else
+                await notify.NotifyPrimaryOrAllAsync(notifyUser, "Neuer Ticket-Vorschlag", $"{e.FromName ?? e.From}: {e.Subject}", "suggestions");
         }
         events.RaiseData();
         return e;

@@ -62,6 +62,7 @@ builder.Services.AddScoped<AiService>();
 builder.Services.AddScoped<TelephonyService>();
 builder.Services.AddScoped<ImportService>();
 builder.Services.AddScoped<TicketService>();
+builder.Services.AddScoped<SuggestionRuleService>();
 builder.Services.AddHostedService<MailPollingService>();
 
 var app = builder.Build();

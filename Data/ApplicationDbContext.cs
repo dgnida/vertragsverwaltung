@@ -20,6 +20,8 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
     public DbSet<CallLog> CallLogs => Set<CallLog>();
     public DbSet<AppSettings> Settings => Set<AppSettings>();
+    public DbSet<SenderBlacklistEntry> SenderBlacklist => Set<SenderBlacklistEntry>();
+    public DbSet<SuggestionRule> SuggestionRules => Set<SuggestionRule>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -39,5 +41,7 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
         b.Entity<CallLog>().HasOne(s => s.Contact).WithMany().HasForeignKey(s => s.ContactId).OnDelete(DeleteBehavior.SetNull);
         b.Entity<CallLog>().HasOne(s => s.Company).WithMany().HasForeignKey(s => s.CompanyId).OnDelete(DeleteBehavior.SetNull);
         b.Entity<AppSettings>().Property(s => s.Id).ValueGeneratedNever();
+        b.Entity<SuggestionRule>().HasOne(r => r.TargetCompany).WithMany().HasForeignKey(r => r.TargetCompanyId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<SenderBlacklistEntry>().HasIndex(x => x.Pattern);
     }
 }

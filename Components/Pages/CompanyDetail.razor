@@ -53,6 +53,7 @@
                 </RadzenDataGridColumn>
                 <RadzenDataGridColumn Property="LastName" Title="Name"><Template>@context.Salutation @context.FullName</Template></RadzenDataGridColumn>
                 <RadzenDataGridColumn Property="Position" Title="Position" />
+                <RadzenDataGridColumn Property="Username" Title="Username" />
                 <RadzenDataGridColumn Property="Email" Title="E-Mail"><Template><RadzenLink Path="@($"mailto:{context.Email}")" Text="@context.Email" /></Template></RadzenDataGridColumn>
                 <RadzenDataGridColumn Property="Phone" Title="Telefon"><Template><PhoneLink Number="@context.Phone" /></Template></RadzenDataGridColumn>
                 <RadzenDataGridColumn Property="Mobile" Title="Mobil"><Template><PhoneLink Number="@context.Mobile" /></Template></RadzenDataGridColumn>
@@ -184,12 +185,12 @@
                 var e = await Mail.ImportEmlAsync(new MemoryStream(a.Data), Id, null);
                 Toast.Notify(e != null ? NotificationSeverity.Success : NotificationSeverity.Info, e != null ? "E-Mail importiert" : "E-Mail bereits vorhanden", a.FileName);
             }
-            else if (a.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+            else if (a.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase) || a.FileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
             {
-                var r = await Importer.ImportContactsAsync(System.Text.Encoding.UTF8.GetString(a.Data), Id);
+                var r = await Importer.ImportContactsAsync(ImportService.ParseFile(a.FileName, a.Data), Id);
                 Toast.Notify(NotificationSeverity.Success, "Ansprechpartner importiert", $"{r.Created} neu, {r.Updated} aktualisiert, {r.Skipped} übersprungen");
             }
-            else Toast.Notify(NotificationSeverity.Warning, "Dateityp nicht unterstützt", "Bitte .eml oder .csv verwenden (Outlook: E-Mail zuerst als .eml speichern).");
+            else Toast.Notify(NotificationSeverity.Warning, "Dateityp nicht unterstützt", "Bitte .eml, .csv oder .xlsx verwenden (Outlook: E-Mail zuerst als .eml speichern).");
             await Load();
         }
         catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "Import fehlgeschlagen", ex.Message); }
