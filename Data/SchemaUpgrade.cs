@@ -23,8 +23,72 @@ public static class SchemaUpgrade
         ("Settings", "SentImapHost", "TEXT NULL DEFAULT 'imap.ionos.de'"),
         ("Settings", "SentImapPort", "INTEGER NOT NULL DEFAULT 993"),
         ("Settings", "SentFolder", "TEXT NULL"),
+        ("AspNetUsers", "SmtpHost", "TEXT NULL"),
+        ("AspNetUsers", "SmtpPort", "INTEGER NULL"),
+        ("AspNetUsers", "SmtpUser", "TEXT NULL"),
+        ("AspNetUsers", "SmtpPasswordEnc", "TEXT NULL"),
+        ("AspNetUsers", "SenderAddress", "TEXT NULL"),
+        ("AspNetUsers", "SenderName", "TEXT NULL"),
+        ("AspNetUsers", "Signature", "TEXT NULL"),
+        ("AspNetUsers", "SaveSentCopy", "INTEGER NULL"),
+        ("AspNetUsers", "SentImapHost", "TEXT NULL"),
+        ("AspNetUsers", "SentImapPort", "INTEGER NULL"),
+        ("AspNetUsers", "SentFolder", "TEXT NULL"),
+        ("AspNetUsers", "ClickToCallTemplate", "TEXT NULL"),
+        ("AspNetUsers", "DashboardCalendarView", "INTEGER NULL"),
+        ("AspNetUsers", "DashboardOnlyMine", "INTEGER NOT NULL DEFAULT 0"),
+        ("KnowledgeArticles", "SubCategory", "TEXT NULL"),
+        ("KnowledgeArticles", "Product", "TEXT NULL"),
         ("TicketSuggestions", "MergedIntoId", "INTEGER NULL"),
+        ("TicketSuggestions", "CallLogId", "INTEGER NULL REFERENCES \"CallLogs\" (\"Id\") ON DELETE SET NULL"),
     };
+
+    /// <summary>Spalten, die von NOT NULL auf NULL umgestellt werden (SQLite: Tabelle neu aufbauen).</summary>
+    static readonly (string Table, string Column)[] MakeNullable =
+    {
+        ("TicketSuggestions", "EmailMessageId"),
+    };
+
+    static void ApplyNullable(System.Data.Common.DbConnection conn, string table, string column)
+    {
+        using (var check = conn.CreateCommand())
+        {
+            check.CommandText = $"SELECT \"notnull\" FROM pragma_table_info('{table}') WHERE name = '{column}'";
+            if (Convert.ToInt32(check.ExecuteScalar() ?? 0) == 0) return;
+        }
+        string createSql;
+        var indexSql = new List<string>();
+        using (var q = conn.CreateCommand())
+        {
+            q.CommandText = $"SELECT type, sql FROM sqlite_master WHERE tbl_name = '{table}' AND sql IS NOT NULL";
+            using var r = q.ExecuteReader();
+            createSql = "";
+            while (r.Read())
+                if (r.GetString(0) == "table") createSql = r.GetString(1);
+                else if (r.GetString(0) == "index") indexSql.Add(r.GetString(1));
+        }
+        var pattern = $"\"{column}\" INTEGER NOT NULL";
+        if (!createSql.Contains(pattern)) throw new InvalidOperationException($"Schema-Umstellung {table}.{column}: unerwartete Definition");
+        var tmp = table + "_new";
+        var newSql = createSql.Replace(pattern, $"\"{column}\" INTEGER NULL")
+                              .Replace($"CREATE TABLE \"{table}\"", $"CREATE TABLE \"{tmp}\"");
+
+        using var off = conn.CreateCommand();
+        off.CommandText = "PRAGMA foreign_keys = OFF";
+        off.ExecuteNonQuery();
+        using var tx = conn.BeginTransaction();
+        void Exec(string sql) { using var c = conn.CreateCommand(); c.Transaction = tx; c.CommandText = sql; c.ExecuteNonQuery(); }
+        Exec($"DROP TABLE IF EXISTS \"{tmp}\"");
+        Exec(newSql);
+        Exec($"INSERT INTO \"{tmp}\" SELECT * FROM \"{table}\"");
+        Exec($"DROP TABLE \"{table}\"");
+        Exec($"ALTER TABLE \"{tmp}\" RENAME TO \"{table}\"");
+        foreach (var ix in indexSql) Exec(ix);
+        tx.Commit();
+        using var on = conn.CreateCommand();
+        on.CommandText = "PRAGMA foreign_keys = ON";
+        on.ExecuteNonQuery();
+    }
 
     /// <summary>Neue Tabellen (für bestehende Datenbanken).</summary>
     static readonly string[] Tables =
@@ -43,6 +107,12 @@ public static class SchemaUpgrade
             "TargetCompanyId" INTEGER NULL, "AutoCreateTicket" INTEGER NOT NULL, "AutoClose" INTEGER NOT NULL, "CreateContact" INTEGER NOT NULL,
             CONSTRAINT "FK_SuggestionRules_Companies_TargetCompanyId" FOREIGN KEY ("TargetCompanyId") REFERENCES "Companies" ("Id") ON DELETE SET NULL);
         CREATE INDEX IF NOT EXISTS "IX_SuggestionRules_TargetCompanyId" ON "SuggestionRules" ("TargetCompanyId");
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS "UserGridSettings" (
+            "Id" INTEGER NOT NULL CONSTRAINT "PK_UserGridSettings" PRIMARY KEY AUTOINCREMENT,
+            "UserId" TEXT NOT NULL, "GridKey" TEXT NOT NULL, "Json" TEXT NOT NULL, "UpdatedAt" TEXT NOT NULL);
+        CREATE UNIQUE INDEX IF NOT EXISTS "IX_UserGridSettings_UserId_GridKey" ON "UserGridSettings" ("UserId", "GridKey");
         """,
     };
 
@@ -67,6 +137,7 @@ public static class SchemaUpgrade
                 alter.CommandText = $"ALTER TABLE \"{table}\" ADD COLUMN \"{column}\" {type}";
                 alter.ExecuteNonQuery();
             }
+            foreach (var (table, column) in MakeNullable) ApplyNullable(conn, table, column);
         }
         finally { conn.Close(); }
     }

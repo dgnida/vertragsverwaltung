@@ -40,7 +40,7 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
 
     public async Task<EmailMessage> SendAsync(EmailDraft d, string? userId)
     {
-        var s = await settings.GetAsync();
+        var s = await settings.GetForUserAsync(userId);
         if (string.IsNullOrEmpty(s.SmtpHost) || string.IsNullOrEmpty(s.SenderAddress))
             throw new InvalidOperationException("Kein Versandkonto konfiguriert (Einstellungen).");
 
@@ -154,11 +154,14 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
     }
 
     /// <summary>Holt ungelesene Mails aus dem Ã¼berwachten Postfach.</summary>
-    public async Task<int> PollAsync(CancellationToken ct = default)
+    /// <param name="rescanFrom">Erneut durchsuchen: ignoriert den UID-Merker und prüft alle Mails ab diesem Datum (vorhandene werden per Message-ID erkannt).</param>
+    public async Task<PollResult> PollAsync(CancellationToken ct = default, DateTime? rescanFrom = null)
     {
         var s = await settings.GetAsync();
-        if (!s.ImapEnabled || string.IsNullOrEmpty(s.ImapHost) || string.IsNullOrEmpty(s.ImapUser)) return 0;
+        if (!s.ImapEnabled || string.IsNullOrEmpty(s.ImapHost) || string.IsNullOrEmpty(s.ImapUser))
+            return LastResult = new(0, new() { "Postfach-Überwachung ist in den Einstellungen nicht aktiviert oder unvollständig." }, null);
         int count = 0;
+        report = new();
         try
         {
             using var imap = new ImapClient();
@@ -174,31 +177,51 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
             // UIDVALIDITY geändert (Ordner neu aufgebaut) -> UID-Merker verwerfen; Duplikate verhindert die Message-ID-Prüfung.
             if (s.ImapUidValidity != folder.UidValidity) { s.ImapUidValidity = folder.UidValidity; s.ImapLastUid = null; }
 
-            SearchQuery query = SearchQuery.DeliveredAfter(s.ImapSinceDate.Value.Date.AddDays(-1));
-            if (s.ImapLastUid is long last)
+            var from = rescanFrom ?? s.ImapSinceDate.Value;
+            SearchQuery query = SearchQuery.DeliveredAfter(from.Date.AddDays(-1));
+            if (rescanFrom == null && s.ImapLastUid is long last)
                 query = query.And(SearchQuery.Uids(new UniqueIdRange(new UniqueId((uint)last + 1), UniqueId.MaxValue)));
 
-            foreach (var uid in (await folder.SearchAsync(query, ct)).OrderBy(u => u.Id))
+            var uids = (await folder.SearchAsync(query, ct)).Where(u => rescanFrom != null || !(s.ImapLastUid is long l && u.Id <= l)).OrderBy(u => u.Id).ToList();
+            report.Add(rescanFrom != null
+                ? $"Ordner „{folder.FullName}“: {folder.Count} Mail(s) insgesamt, {uids.Count} seit {from:d} werden erneut geprüft."
+                : $"Ordner „{folder.FullName}“: {folder.Count} Mail(s) insgesamt, {uids.Count} neue seit dem letzten Abruf (Startdatum {s.ImapSinceDate:g}).");
+            string? mailError = null;
+            foreach (var uid in uids)
             {
-                if (s.ImapLastUid is long l && uid.Id <= l) continue; // "n:*" liefert ggf. die letzte bekannte Mail
                 var m = await folder.GetMessageAsync(uid, ct); // MailKit lädt per BODY.PEEK -> kein \Seen
-                if (m.Date == DateTimeOffset.MinValue || m.Date.LocalDateTime >= s.ImapSinceDate.Value)
+                if (m.Date == DateTimeOffset.MinValue || m.Date.LocalDateTime >= from)
                 {
-                    if (await ProcessIncomingAsync(m, null) != null) count++;
+                    try
+                    {
+                        if (await ProcessIncomingAsync(m, null) != null) count++;
+                    }
+                    catch (Exception ex)
+                    {
+                        // UID nicht weiterschieben: die Mail wird beim nächsten Abruf erneut versucht
+                        log.LogError(ex, "Verarbeitung der E-Mail {Subject} fehlgeschlagen", m.Subject);
+                        mailError = $"„{m.Subject}“ von {m.From.Mailboxes.FirstOrDefault()?.Address}: {ex.GetBaseException().Message}";
+                        Report("FEHLER " + mailError);
+                        break;
+                    }
                 }
-                s.ImapLastUid = uid.Id;
+                else report.Add($"{m.From.Mailboxes.FirstOrDefault()?.Address} – „{m.Subject}“: übersprungen – Datum {m.Date.LocalDateTime:g} liegt vor dem Startdatum {from:g}");
+                if (s.ImapLastUid is not long prev || uid.Id > prev) s.ImapLastUid = uid.Id;
             }
             await imap.DisconnectAsync(true, ct);
-            s.ImapLastError = null;
+            s.ImapLastError = mailError;
         }
         catch (Exception ex)
         {
             log.LogError(ex, "IMAP-Abruf fehlgeschlagen");
-            s.ImapLastError = ex.Message;
+            s.ImapLastError = ex.GetBaseException().Message;
+            Report("FEHLER beim Abruf: " + s.ImapLastError);
         }
         s.ImapLastPoll = DateTime.Now;
         await settings.SavePollStateAsync(s);
-        return count;
+        var result = new PollResult(count, report, s.ImapLastError);
+        report = null;
+        return LastResult = result;
     }
 
     /// <summary>Import einer .eml-Datei (z.B. per Drag &amp; Drop auf eine Firma oder ein Ticket).</summary>
@@ -211,7 +234,23 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
     public async Task<EmailMessage?> ProcessIncomingAsync(MimeMessage m, int? forcedCompanyId, int? forcedTicketId = null, bool createSuggestion = true)
     {
         await using var db = await dbf.CreateDbContextAsync();
-        if (!string.IsNullOrEmpty(m.MessageId) && await db.Emails.AnyAsync(x => x.MessageId == m.MessageId)) return null;
+        string who = $"{m.From.Mailboxes.FirstOrDefault()?.Address} – „{m.Subject}“";
+        if (!string.IsNullOrEmpty(m.MessageId))
+        {
+            var existing = await db.Emails.Where(x => x.MessageId == m.MessageId).Select(x => new { x.Id, x.TicketId, x.CompanyId }).FirstOrDefaultAsync();
+            if (existing != null)
+            {
+                if (report != null)
+                {
+                    var sug = await db.TicketSuggestions.Where(x => x.EmailMessageId == existing.Id).Select(x => new { x.Status }).FirstOrDefaultAsync();
+                    var where = existing.TicketId != null ? $"hängt an Ticket T-{existing.TicketId:00000}"
+                        : sug != null ? $"Ticket-Vorschlag ist {sug.Status switch { SuggestionStatus.Offen => "offen", SuggestionStatus.Abgelehnt => "abgelehnt", SuggestionStatus.Zusammengefasst => "mit einem anderen Vorschlag zusammengefasst", _ => "angenommen" }}"
+                        : existing.CompanyId != null ? "liegt ohne Ticket bei der Firma (E-Mails ohne Ticket)" : "liegt ohne Ticket und ohne Firma vor";
+                    Report($"{who}: bereits vorhanden – {where}");
+                }
+                return null;
+            }
+        }
 
         var from = m.From.Mailboxes.FirstOrDefault();
         var e = new EmailMessage
@@ -247,6 +286,7 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
         if (ticketId == null && createSuggestion && await rules.IsBlacklistedAsync(e.From))
         {
             log.LogInformation("E-Mail von gesperrtem Absender {From} ignoriert", e.From);
+            Report($"{who}: ignoriert – Absender steht auf der Sperrliste");
             return null;
         }
 
@@ -275,6 +315,7 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
                 if (t.Status == TicketStatus.Wartend) t.Status = TicketStatus.InBearbeitung;
                 await db.SaveChangesAsync();
                 await notify.NotifyPrimaryOrAllAsync(t.AssignedUserId, $"Neue Antwort zu {t.Number}", e.Subject, $"tickets/{t.Id}");
+                Report($"{who}: als Antwort dem bestehenden Ticket {t.Number} zugeordnet (kein Vorschlag)");
             }
         }
         else if (createSuggestion)
@@ -304,13 +345,40 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
                 if (!hit.Rule.AutoClose)
                     await notify.NotifyPrimaryOrAllAsync(t.AssignedUserId, $"Neues Ticket {t.Number} (Regel „{hit.Rule.Name}“)", $"{e.FromName ?? e.From}: {e.Subject}", $"tickets/{t.Id}");
                 e.TicketId = t.Id;
+                Report($"{who}: Regel „{hit.Rule.Name}“ – Ticket {t.Number} direkt angelegt{(hit.Rule.AutoClose ? " (erledigt)" : "")}");
             }
             else
+            {
                 await notify.NotifyPrimaryOrAllAsync(notifyUser, "Neuer Ticket-Vorschlag", $"{e.FromName ?? e.From}: {e.Subject}", $"suggestions?s={sug.Id}");
+                Report($"{who}: Ticket-Vorschlag erstellt{(hit != null ? $" (Regel „{hit.Rule.Name}“)" : "")}");
+            }
         }
+        else Report($"{who}: importiert");
         events.RaiseData();
         return e;
     }
+
+    // Abrufprotokoll (nur während PollAsync gefüllt)
+    List<string>? report;
+    void Report(string line)
+    {
+        if (report == null) return;
+        report.Add(line);
+        lock (recent)
+        {
+            recent.Insert(0, (DateTime.Now, line));
+            if (recent.Count > 100) recent.RemoveAt(recent.Count - 1);
+        }
+    }
+
+    static readonly List<(DateTime At, string Line)> recent = new();
+
+    /// <summary>Was mit den zuletzt abgerufenen Mails passiert ist (automatischer und manueller Abruf, max. 100 Einträge seit Programmstart).</summary>
+    public static List<(DateTime At, string Line)> RecentPollLog { get { lock (recent) return recent.ToList(); } }
+
+    public record PollResult(int Count, List<string> Lines, string? Error);
+
+    public static PollResult? LastResult { get; private set; }
 
     public static string HtmlToText(string? html)
     {

@@ -7,25 +7,55 @@
 <PageTitle>Import</PageTitle>
 <RadzenText TextStyle="TextStyle.H4">Import</RadzenText>
 <RadzenText TextStyle="TextStyle.Body2">
-    CSV-Dateien (Trennzeichen ; oder ,, UTF-8, erste Zeile Spaltennamen), Excel-Dateien (.xlsx, erstes Tabellenblatt, erste Zeile Spaltennamen)
-    oder .eml-Dateien in das passende Feld ziehen.
-    Erkannte Spalten – Firmen: Name, Domains, Telefon, Strasse, PLZ, Ort, Website, Notizen ·
-    Ansprechpartner: Firma, Anrede, Vorname, Nachname, Email, Telefon, Mobil, Position, Username ·
-    Tickets: Titel, Beschreibung, Firma, Ansprechpartner (E-Mail), Status, Prioritaet, Kategorie, Faellig, Erstellt ·
-    Wissensdatenbank: Titel, Kategorie, Stichworte, Betreff, Text (Artikel mit gleichem Titel werden aktualisiert).
+    Datei in das passende Feld ziehen oder über „Datei auswählen“ öffnen.
+    <b>CSV</b>: Trennzeichen <code>;</code> oder <code>,</code> (wird erkannt), UTF-8, erste Zeile = Spaltennamen.
+    <b>Excel (.xlsx)</b>: erstes Tabellenblatt, erste Zeile = Spaltennamen.
+    Groß-/Kleinschreibung und Reihenfolge der Spalten sind egal, unbekannte Spalten werden ignoriert.
+    Datumsangaben im deutschen Format (z.B. 31.12.2026 14:00). Details je Importart:
 </RadzenText>
+
+<RadzenAccordion class="rz-mt-2">
+    <Items>
+        @foreach (var spec in specs)
+        {
+            <RadzenAccordionItem Text="@($"Spalten: {spec.Kind}")" Icon="table_view">
+                <RadzenText TextStyle="TextStyle.Body2">@spec.Intro</RadzenText>
+                <table class="qhd-import-spec">
+                    <thead><tr><th>Feld</th><th>Erkannte Spaltennamen</th><th>Hinweis</th></tr></thead>
+                    <tbody>
+                        @foreach (var c in spec.Columns)
+                        {
+                            <tr>
+                                <td><b>@c.Field</b>@(c.Required ? " *" : "")</td>
+                                <td>@foreach (var n in c.Names) { <code>@n</code> }</td>
+                                <td>@c.Hint</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                <RadzenText TextStyle="TextStyle.Caption" class="rz-mt-1">* Pflichtfeld – Zeilen ohne diesen Wert werden übersprungen.</RadzenText>
+            </RadzenAccordionItem>
+        }
+        <RadzenAccordionItem Text="E-Mails (.eml)" Icon="mail">
+            <RadzenText TextStyle="TextStyle.Body2">
+                Einzelne .eml-Dateien. Bereits vorhandene Mails (gleiche Message-ID) werden nicht doppelt importiert.
+                Die Firma wird über die Absenderadresse bzw. Domäne zugeordnet; die Mail erscheint dann bei der Firma (ohne Ticket).
+            </RadzenText>
+        </RadzenAccordionItem>
+    </Items>
+</RadzenAccordion>
 
 <RadzenRow Gap="1rem" class="rz-mt-4">
     @foreach (var kind in new[] { "Firmen", "Ansprechpartner", "Tickets", "Wissensdatenbank", "E-Mails (.eml)" })
     {
         <RadzenColumn Size="12" SizeMD="6" SizeLG="4" SizeXL="2">
-            <DropZone OnFile="@(a => Run(kind, a))">
-                <RadzenCard Style="min-height:160px;text-align:center" class="rz-p-6">
+            <RadzenCard Style="min-height:160px;text-align:center;height:100%" class="rz-p-0">
+                <DropZone OnFile="@(a => Run(kind, a))" ShowButton="true" ShowStatus="true" Accept="@(kind.StartsWith("E-Mails") ? ".eml" : ".csv,.xlsx")" Style="padding:1.5rem;height:100%">
                     <RadzenIcon Icon="upload_file" Style="font-size:48px" />
                     <RadzenText TextStyle="TextStyle.H6">@kind</RadzenText>
-                    <RadzenText TextStyle="TextStyle.Caption">@(kind.StartsWith("E-Mails") ? ".eml-Datei hierher ziehen" : "CSV oder Excel hierher ziehen")</RadzenText>
-                </RadzenCard>
-            </DropZone>
+                    <RadzenText TextStyle="TextStyle.Caption">@(kind.StartsWith("E-Mails") ? ".eml-Datei hierher ziehen oder" : "CSV oder Excel hierher ziehen oder")</RadzenText>
+                </DropZone>
+            </RadzenCard>
         </RadzenColumn>
     }
 </RadzenRow>
@@ -38,6 +68,59 @@
 }
 
 @code {
+    record ColSpec(string Field, string[] Names, string Hint, bool Required = false);
+    record ImportSpec(string Kind, string Intro, ColSpec[] Columns);
+
+    // Muss zu den Spaltennamen in ImportService passen
+    static readonly ImportSpec[] specs =
+    {
+        new("Firmen", "Abgleich über den Firmennamen: vorhandene Firmen werden aktualisiert (nur gefüllte Spalten überschreiben), sonst neu angelegt.", new ColSpec[]
+        {
+            new("Name", new[] { "name", "firma", "firmenname", "company" }, "Schlüssel für den Abgleich", true),
+            new("Domänen", new[] { "domains", "domain", "domäne", "domaene" }, "Für die E-Mail-Zuordnung; leer → aus Website abgeleitet"),
+            new("Telefon", new[] { "telefon", "phone", "tel" }, ""),
+            new("Straße", new[] { "straße", "strasse", "street", "adresse" }, ""),
+            new("PLZ", new[] { "plz", "zip", "postleitzahl" }, ""),
+            new("Ort", new[] { "ort", "stadt", "city" }, ""),
+            new("Website", new[] { "website", "web", "homepage", "url" }, ""),
+            new("Notizen", new[] { "notizen", "bemerkung", "notes" }, ""),
+        }),
+        new("Ansprechpartner", "Abgleich über die E-Mail-Adresse (firmenübergreifend): leere Felder werden ergänzt, abweichende Werte (auch die Firma) anschließend zur Auswahl angezeigt. Neue Ansprechpartner brauchen Nachname und Firma; fehlende Firmen werden angelegt.", new ColSpec[]
+        {
+            new("Nachname", new[] { "nachname", "name", "lastname", "last name" }, "Fehlt er, wird er aus der E-Mail-Adresse abgeleitet (vorname.nachname@…)", true),
+            new("Vorname", new[] { "vorname", "firstname", "first name" }, "ggf. aus der E-Mail-Adresse abgeleitet"),
+            new("Anrede", new[] { "anrede", "salutation" }, "Bei abgeleiteten Namen per KI ermittelt (falls eingerichtet)"),
+            new("Firma", new[] { "firma", "company", "unternehmen" }, "Firmenname; Pflicht bei neuen Ansprechpartnern"),
+            new("E-Mail", new[] { "email", "e-mail", "mail" }, "Schlüssel für den Abgleich"),
+            new("Telefon", new[] { "telefon", "phone", "tel" }, ""),
+            new("Mobil", new[] { "mobil", "handy", "mobile" }, ""),
+            new("Position", new[] { "position", "funktion", "title" }, ""),
+            new("Username", new[] { "username", "benutzername", "benutzer", "login", "user" }, ""),
+        }),
+        new("Tickets", "Jede Zeile erzeugt ein neues Ticket (kein Abgleich mit vorhandenen Tickets), Quelle „Import“.", new ColSpec[]
+        {
+            new("Titel", new[] { "titel", "title", "betreff", "subject" }, "", true),
+            new("Beschreibung", new[] { "beschreibung", "description", "text" }, ""),
+            new("Firma", new[] { "firma", "company" }, "Exakter Name einer vorhandenen Firma"),
+            new("Ansprechpartner", new[] { "ansprechpartner", "email", "contact" }, "E-Mail-Adresse eines vorhandenen Ansprechpartners"),
+            new("Status", new[] { "status" }, string.Join(", ", Enum.GetNames<TicketStatus>()) + " (Standard: Neu)"),
+            new("Priorität", new[] { "priorität", "prioritaet", "priority" }, string.Join(", ", Enum.GetNames<TicketPriority>()) + " (Standard: Normal)"),
+            new("Kategorie", new[] { "kategorie", "category" }, ""),
+            new("Termin", new[] { "fällig", "faellig", "termin", "due", "duedate" }, "Datum/Uhrzeit"),
+            new("Erstellt", new[] { "erstellt", "created" }, "Datum/Uhrzeit (Standard: jetzt)"),
+        }),
+        new("Wissensdatenbank", "Abgleich über den Titel: vorhandene Artikel werden aktualisiert, sonst neu angelegt.", new ColSpec[]
+        {
+            new("Titel", new[] { "titel", "title", "name", "überschrift" }, "Schlüssel für den Abgleich", true),
+            new("Kategorie", new[] { "kategorie", "category", "rubrik" }, ""),
+            new("Unterkategorie", new[] { "unterkategorie", "unter-kategorie", "unter kategorie", "subkategorie", "subcategory" }, ""),
+            new("Produkt", new[] { "produkt", "product" }, ""),
+            new("Stichworte", new[] { "stichworte", "stichwörter", "schlagworte", "keywords", "tags" }, ""),
+            new("Betreff", new[] { "betreff", "subject" }, ""),
+            new("Text", new[] { "text", "inhalt", "body", "beschreibung", "antwort", "content" }, "HTML wird übernommen, reiner Text in Absätze umgewandelt"),
+        }),
+    };
+
     List<string> log = new();
 
     async Task Run(string kind, DraftAttachment a)

@@ -293,7 +293,7 @@ public class ImportService(IDbContextFactory<ApplicationDbContext> dbf, AppEvent
         return new(c, 0, s, err);
     }
 
-    /// <summary>Wissensdatenbank: Titel, Kategorie, Stichworte, Betreff, Text. Vorhandene Artikel (gleicher Titel) werden aktualisiert.</summary>
+    /// <summary>Wissensdatenbank: Titel, Kategorie, Unterkategorie, Produkt, Stichworte, Betreff, Text. Vorhandene Artikel (gleicher Titel) werden aktualisiert.</summary>
     public async Task<ImportResult> ImportKnowledgeAsync(List<Dictionary<string, string>> rows)
     {
         await using var db = await dbf.CreateDbContextAsync();
@@ -305,6 +305,8 @@ public class ImportService(IDbContextFactory<ApplicationDbContext> dbf, AppEvent
             var a = await db.KnowledgeArticles.FirstOrDefaultAsync(x => x.Title == title);
             if (a == null) { a = new KnowledgeArticle { Title = title }; db.KnowledgeArticles.Add(a); c++; } else u++;
             a.Category = Get(r, "kategorie", "category", "rubrik") ?? a.Category;
+            a.SubCategory = Get(r, "unterkategorie", "unter-kategorie", "unter kategorie", "subkategorie", "subcategory") ?? a.SubCategory;
+            a.Product = Get(r, "produkt", "product") ?? a.Product;
             a.Keywords = Get(r, "stichworte", "stichwörter", "schlagworte", "keywords", "tags") ?? a.Keywords;
             a.Subject = Get(r, "betreff", "subject") ?? a.Subject;
             var body = Get(r, "text", "inhalt", "body", "beschreibung", "antwort", "content");

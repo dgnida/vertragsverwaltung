@@ -22,7 +22,7 @@
             var uid = (await AuthState).User.UserId();
             await using var db = await DbFactory.CreateDbContextAsync();
             var ext = (await db.Users.FindAsync(uid))?.PhoneExtension;
-            var url = await Phone.DialAsync(Number!, ext);
+            var url = await Phone.DialAsync(Number!, ext, uid);
             if (url != null) await JS.InvokeVoidAsync("qhd.open", url);
             else Toast.Notify(NotificationSeverity.Success, "Anruf wird aufgebaut", Number);
         }

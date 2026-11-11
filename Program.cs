@@ -61,6 +61,7 @@ builder.Services.AddScoped<MailService>();
 builder.Services.AddScoped<AiService>();
 builder.Services.AddScoped<TelephonyService>();
 builder.Services.AddScoped<ImportService>();
+builder.Services.AddScoped<GridSettingsService>();
 builder.Services.AddScoped<TicketService>();
 builder.Services.AddScoped<SuggestionRuleService>();
 builder.Services.AddHostedService<MailPollingService>();
@@ -129,6 +130,18 @@ var forwardingOptions = new ForwardedHeadersOptions()
 forwardingOptions.KnownIPNetworks.Clear();
 forwardingOptions.KnownProxies.Clear();
 app.UseForwardedHeaders(forwardingOptions);
+
+// Deutsche Darstellung (Datum 18.11.2026, Zahlen) unabhängig von Browser-/Serversprache
+var de = new System.Globalization.CultureInfo("de-DE");
+System.Globalization.CultureInfo.DefaultThreadCurrentCulture = de;
+System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = de;
+app.UseRequestLocalization(new RequestLocalizationOptions
+{
+    DefaultRequestCulture = new Microsoft.AspNetCore.Localization.RequestCulture(de),
+    SupportedCultures = new[] { de },
+    SupportedUICultures = new[] { de },
+    RequestCultureProviders = new List<Microsoft.AspNetCore.Localization.IRequestCultureProvider>()
+});
 
 if (!app.Environment.IsDevelopment())
 {

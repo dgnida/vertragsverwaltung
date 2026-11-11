@@ -92,6 +92,7 @@ a:focus {
 /* Tickets: offene hervorheben, erledigte dezent */
 .rz-data-row.qhd-ticket-open > td { background-color: #e3f6e3 !important; }
 .rz-data-row.qhd-ticket-open:hover > td { background-color: #d2efd2 !important; }
+.rz-data-row.qhd-ticket-open > td, .rz-data-row.qhd-ticket-open > td * { color: #000 !important; }
 .rz-data-row.qhd-ticket-closed > td { color: var(--rz-text-secondary-color); }
 .qhd-ticket-closed-banner { display: flex; align-items: center; gap: .5rem; padding: .5rem .75rem; border-radius: 4px;
     background: #eceff1; border-left: 4px solid #78909c; color: #37474f; }
@@ -100,3 +101,10 @@ a:focus {
 /* App-Info (Hersteller, Copyright, Version) am unteren Rand der Sidebar */
 .rz-sidebar { display: flex; flex-direction: column; }
 .rz-sidebar .app-info { margin-top: auto; padding: 0.75rem 1rem; font-size: 0.75rem; line-height: 1.4; opacity: 0.7; color: var(--rz-sidebar-color); border-top: var(--rz-panel-menu-item-border); }
+
+/* Import: Spaltenbeschreibung */
+.qhd-import-spec { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.qhd-import-spec th, .qhd-import-spec td { text-align: left; vertical-align: top; padding: .3rem .5rem; border-bottom: 1px solid var(--rz-base-300); }
+.qhd-import-spec th { font-weight: 600; background: var(--rz-base-100); }
+.qhd-import-spec td:first-child { white-space: nowrap; }
+.qhd-import-spec code { display: inline-block; margin: 0 .25rem .2rem 0; padding: 0 .3rem; border-radius: 3px; background: var(--rz-base-200); font-size: .8rem; }

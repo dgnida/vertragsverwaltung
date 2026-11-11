@@ -30,11 +30,33 @@ public class TicketService(IDbContextFactory<ApplicationDbContext> dbf, Settings
         return t;
     }
 
+    /// <summary>
+    /// Ticket endgültig löschen. Notizen werden mitgelöscht; E-Mails und Anrufe bleiben erhalten,
+    /// verlieren aber die Verknüpfung. Zugehörige Vorschläge gelten als abgelehnt.
+    /// </summary>
+    public async Task DeleteAsync(int ticketId)
+    {
+        await using var db = await dbf.CreateDbContextAsync();
+        var t = await db.Tickets.FirstOrDefaultAsync(x => x.Id == ticketId);
+        if (t == null) return;
+        foreach (var e in await db.Emails.Where(x => x.TicketId == ticketId).ToListAsync()) e.TicketId = null;
+        foreach (var c in await db.CallLogs.Where(x => x.TicketId == ticketId).ToListAsync()) c.TicketId = null;
+        foreach (var s in await db.TicketSuggestions.Where(x => x.CreatedTicketId == ticketId).ToListAsync())
+        {
+            s.CreatedTicketId = null;
+            if (s.Status == SuggestionStatus.Angenommen) s.Status = SuggestionStatus.Abgelehnt;
+        }
+        db.TicketNotes.RemoveRange(db.TicketNotes.Where(n => n.TicketId == ticketId));
+        db.Tickets.Remove(t);
+        await db.SaveChangesAsync();
+        events.RaiseData();
+    }
+
     /// <summary>Vorschlag an ein bestehendes Ticket anhängen (E-Mail wird Teil des Ticket-Verlaufs).</summary>
     public async Task<Ticket> AttachSuggestionAsync(TicketSuggestion sug, int ticketId, bool createContact, string? userId)
     {
         await using var db = await dbf.CreateDbContextAsync();
-        var s = await db.TicketSuggestions.Include(x => x.EmailMessage).FirstAsync(x => x.Id == sug.Id);
+        var s = await db.TicketSuggestions.Include(x => x.EmailMessage).Include(x => x.CallLog).FirstAsync(x => x.Id == sug.Id);
         var t = await db.Tickets.FirstAsync(x => x.Id == ticketId);
 
         // Absender ggf. als Ansprechpartner der Ticket-Firma aufnehmen
@@ -50,8 +72,12 @@ public class TicketService(IDbContextFactory<ApplicationDbContext> dbf, Settings
             await db.SaveChangesAsync();
             contactId = ct.Id;
         }
+        else await RememberPhoneAsync(db, s, contactId);
 
         if (s.EmailMessage != null) { s.EmailMessage.TicketId = t.Id; s.EmailMessage.CompanyId = t.CompanyId; }
+        LinkCall(s, t.Id, t.CompanyId, contactId);
+        if (s.CallLog != null)
+            db.TicketNotes.Add(new TicketNote { TicketId = t.Id, UserId = userId, Text = s.SourceText });
         await LinkMergedAsync(db, s.Id, t.Id, t.CompanyId);
         if (!t.IsOpen || t.Status == TicketStatus.Wartend) { t.Status = TicketStatus.InBearbeitung; t.ClosedAt = null; }
         t.ContactId ??= contactId;
@@ -61,7 +87,8 @@ public class TicketService(IDbContextFactory<ApplicationDbContext> dbf, Settings
         await db.SaveChangesAsync();
 
         if (t.AssignedUserId != null && t.AssignedUserId != userId)
-            await notify.NotifyAsync(t.AssignedUserId, $"Neue E-Mail zu {t.Number}", s.EmailMessage?.Subject, $"tickets/{t.Id}");
+            await notify.NotifyAsync(t.AssignedUserId, s.CallLog != null && s.EmailMessage == null ? $"Neuer Anruf zu {t.Number}" : $"Neue E-Mail zu {t.Number}",
+                s.EmailMessage?.Subject ?? s.CallLog?.CallerNumber, $"tickets/{t.Id}");
         events.RaiseData();
         return t;
     }
@@ -71,7 +98,7 @@ public class TicketService(IDbContextFactory<ApplicationDbContext> dbf, Settings
     public async Task<Ticket> AcceptSuggestionAsync(TicketSuggestion sug, bool createCompany, bool createContact, string? userId, bool asClosed = false)
     {
         await using var db = await dbf.CreateDbContextAsync();
-        var s = await db.TicketSuggestions.Include(x => x.EmailMessage).FirstAsync(x => x.Id == sug.Id);
+        var s = await db.TicketSuggestions.Include(x => x.EmailMessage).Include(x => x.CallLog).FirstAsync(x => x.Id == sug.Id);
         int? companyId = sug.CompanyId;
         if (companyId == null && createCompany && !string.IsNullOrWhiteSpace(sug.NewCompanyName))
         {
@@ -94,21 +121,26 @@ public class TicketService(IDbContextFactory<ApplicationDbContext> dbf, Settings
             var comp = await db.Companies.FindAsync(companyId);
             if (comp != null && comp.DefaultContactId == null) comp.DefaultContactId = ct.Id;
         }
+        else await RememberPhoneAsync(db, s, contactId);
         var company = companyId != null ? await db.Companies.FindAsync(companyId) : null;
-        var merged = await db.TicketSuggestions.Include(x => x.EmailMessage).Where(x => x.MergedIntoId == s.Id).ToListAsync();
-        var bodies = merged.Select(x => x.EmailMessage).Append(s.EmailMessage).Where(m => m != null).OrderBy(m => m!.Date)
-            .Select(m => merged.Count == 0 ? m!.BodyText : $"--- {m!.Date:g} · {m.FromName ?? m.From}: {m.Subject} ---\n{m.BodyText}");
+        var merged = await db.TicketSuggestions.Include(x => x.EmailMessage).Include(x => x.CallLog).Where(x => x.MergedIntoId == s.Id).ToListAsync();
+        var bodies = merged.Append(s).OrderBy(x => x.SourceDate)
+            .Select(x => merged.Count == 0 ? x.SourceText
+                : x.EmailMessage is { } m ? $"--- {m.Date:g} · {m.FromName ?? m.From}: {m.Subject} ---\n{m.BodyText}"
+                : $"--- {x.SourceText} ---");
         var t = new Ticket
         {
             Title = string.IsNullOrWhiteSpace(sug.SuggestedTitle) ? "Support-Ticket" : sug.SuggestedTitle!,
             Description = string.Join("\n\n", bodies),
-            CompanyId = companyId, ContactId = contactId, Source = TicketSource.Email,
+            CompanyId = companyId, ContactId = contactId,
+            Source = s.EmailMessage == null && s.CallLog != null ? TicketSource.Telefon : TicketSource.Email,
             AssignedUserId = asClosed ? userId : company?.PrimarySupportUserId ?? userId
         };
         if (asClosed) { t.Status = TicketStatus.Erledigt; t.ClosedAt = DateTime.Now; }
         db.Tickets.Add(t);
         await db.SaveChangesAsync();
         if (s.EmailMessage != null) { s.EmailMessage.TicketId = t.Id; s.EmailMessage.CompanyId = companyId; }
+        LinkCall(s, t.Id, companyId, contactId);
         await LinkMergedAsync(db, s.Id, t.Id, companyId);
         s.Status = SuggestionStatus.Angenommen;
         s.CreatedTicketId = t.Id;
@@ -121,12 +153,37 @@ public class TicketService(IDbContextFactory<ApplicationDbContext> dbf, Settings
     /// <summary>E-Mails der in diesen Vorschlag zusammengefassten Vorschläge ebenfalls dem Ticket zuordnen.</summary>
     static async Task LinkMergedAsync(ApplicationDbContext db, int suggestionId, int ticketId, int? companyId)
     {
-        var merged = await db.TicketSuggestions.Include(x => x.EmailMessage).Where(x => x.MergedIntoId == suggestionId).ToListAsync();
+        var merged = await db.TicketSuggestions.Include(x => x.EmailMessage).Include(x => x.CallLog).Where(x => x.MergedIntoId == suggestionId).ToListAsync();
         foreach (var m in merged)
         {
             if (m.EmailMessage != null) { m.EmailMessage.TicketId = ticketId; m.EmailMessage.CompanyId = companyId; }
+            LinkCall(m, ticketId, companyId, null);
             m.CreatedTicketId = ticketId;
         }
+    }
+
+    /// <summary>Anruf-Log dem Ticket bzw. der Firma/dem Ansprechpartner zuordnen.</summary>
+    static void LinkCall(TicketSuggestion s, int ticketId, int? companyId, int? contactId)
+    {
+        if (s.CallLog == null) return;
+        s.CallLog.TicketId = ticketId;
+        s.CallLog.CompanyId = companyId;
+        s.CallLog.ContactId ??= contactId;
+    }
+
+    /// <summary>
+    /// Anruf von bisher unbekannter Nummer einem bestehenden Ansprechpartner zugeordnet:
+    /// Nummer dort hinterlegen (Telefon, sonst Mobil), damit der nächste Anruf direkt erkannt wird.
+    /// </summary>
+    static async Task RememberPhoneAsync(ApplicationDbContext db, TicketSuggestion s, int? contactId)
+    {
+        if (contactId == null || s.CallLog == null) return;
+        var c = await db.Contacts.FindAsync(contactId);
+        if (c == null) return;
+        var n = MatchingService.NormalizePhone(s.CallLog.CallerNumber);
+        if (n.Length < 5 || MatchingService.NormalizePhone(c.Phone) == n || MatchingService.NormalizePhone(c.Mobile) == n) return;
+        if (string.IsNullOrWhiteSpace(c.Phone)) c.Phone = s.CallLog.CallerNumber;
+        else if (string.IsNullOrWhiteSpace(c.Mobile)) c.Mobile = s.CallLog.CallerNumber;
     }
 
     /// <summary>Mehrere offene Vorschläge zu einem zusammenfassen. Der älteste bleibt als Vorschlag bestehen.</summary>
@@ -134,10 +191,10 @@ public class TicketService(IDbContextFactory<ApplicationDbContext> dbf, Settings
     {
         await using var db = await dbf.CreateDbContextAsync();
         var idList = ids.Distinct().ToList();
-        var list = await db.TicketSuggestions.Include(x => x.EmailMessage)
+        var list = await db.TicketSuggestions.Include(x => x.EmailMessage).Include(x => x.CallLog)
             .Where(x => idList.Contains(x.Id) && x.Status == SuggestionStatus.Offen).ToListAsync();
         if (list.Count < 2) throw new InvalidOperationException("Bitte mindestens zwei offene Vorschläge auswählen.");
-        var primary = list.OrderBy(x => x.EmailMessage?.Date ?? x.CreatedAt).First();
+        var primary = list.OrderBy(x => x.SourceDate).First();
         // Zuordnungen vom ersten Vorschlag übernehmen, der eine hat
         primary.CompanyId ??= list.FirstOrDefault(x => x.CompanyId != null)?.CompanyId;
         primary.ContactId ??= list.FirstOrDefault(x => x.ContactId != null && x.CompanyId == primary.CompanyId)?.ContactId;

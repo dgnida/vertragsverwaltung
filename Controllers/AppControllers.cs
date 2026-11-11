@@ -38,7 +38,7 @@ public class AccountController(SignInManager<ApplicationUser> signIn, ILogger<Ac
 /// GET/POST /api/telephony/incoming?token=...&amp;caller=+49301234567&amp;called=...&amp;extension=123
 /// </summary>
 [Route("api/telephony")]
-public class TelephonyController(TelephonyService phone, SettingsService settings) : Controller
+public class TelephonyController(TelephonyService phone, SettingsService settings, IDbContextFactory<ApplicationDbContext> dbf) : Controller
 {
     [AcceptVerbs("GET", "POST"), Route("incoming"), AllowAnonymous, IgnoreAntiforgeryToken]
     public async Task<IActionResult> Incoming(string token, string caller, string? called, string? extension)
@@ -47,7 +47,9 @@ public class TelephonyController(TelephonyService phone, SettingsService setting
         if (string.IsNullOrEmpty(s.TelephonyWebhookToken) || token != s.TelephonyWebhookToken) return Unauthorized();
         if (string.IsNullOrWhiteSpace(caller)) return BadRequest("caller fehlt");
         var log = await phone.RegisterIncomingCallAsync(caller, called, extension);
-        return Ok(new { log.Id, log.CompanyId, log.ContactId, log.TicketId });
+        await using var db = await dbf.CreateDbContextAsync();
+        var suggestionId = await db.TicketSuggestions.Where(s => s.CallLogId == log.Id).Select(s => (int?)s.Id).FirstOrDefaultAsync();
+        return Ok(new { log.Id, log.CompanyId, log.ContactId, log.TicketId, SuggestionId = suggestionId });
     }
 }
 

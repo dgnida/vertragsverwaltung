@@ -30,7 +30,7 @@ public class AiService(IHttpClientFactory http, SettingsService settings, IDbCon
         await using var db = await dbf.CreateDbContextAsync();
         var articles = await db.KnowledgeArticles.AsNoTracking().ToListAsync();
         var kb = string.Join("\n\n", articles.Select(a =>
-            $"<artikel id=\"{a.Id}\" titel=\"{a.Title}\" kategorie=\"{a.Category}\" stichworte=\"{a.Keywords}\">\nBetreff: {a.Subject}\n{MailService.HtmlToText(a.Body)}\n</artikel>"));
+            $"<artikel id=\"{a.Id}\" titel=\"{a.Title}\" kategorie=\"{a.Category}\" unterkategorie=\"{a.SubCategory}\" produkt=\"{a.Product}\" stichworte=\"{a.Keywords}\">\nBetreff: {a.Subject}\n{MailService.HtmlToText(a.Body)}\n</artikel>"));
 
         var system = """
             Du bist Assistent im technischen Support. Du erhältst eine Kundenanfrage und eine Wissensdatenbank aus Standard-E-Mails.
@@ -187,32 +187,28 @@ public class TelephonyService(IDbContextFactory<ApplicationDbContext> dbf, Match
 
         var who = match.Contact?.FullName ?? company?.Name ?? caller;
         var targetUser = user?.Id ?? company?.PrimarySupportUserId;
-        if (s.AutoCreateTicketFromCall && company != null)
         {
-            var t = new Ticket
+            // Jeder Anruf wird ein Ticket-Vorschlag (bekannte Anrufer mit vorausgefüllter Firma/Ansprechpartner).
+            // Kurze Gespräche ohne Ticket-Bedarf werden einfach abgelehnt.
+            var sug = new TicketSuggestion
             {
-                Title = $"Anruf {who}", Source = TicketSource.Telefon, CompanyId = company.Id,
-                ContactId = match.Contact?.Id ?? company.DefaultContactId, AssignedUserId = targetUser,
-                Description = $"Eingehender Anruf von {caller} am {DateTime.Now:g}"
+                CallLogId = log.Id, CompanyId = company?.Id, ContactId = match.Contact?.Id,
+                SuggestedTitle = $"Anruf {who}", NotifyUserId = targetUser,
+                NewContactPhone = match.Contact == null ? caller : null,
+                NewContactLastName = match.Contact == null ? "" : null
             };
-            db.Tickets.Add(t);
+            db.TicketSuggestions.Add(sug);
             await db.SaveChangesAsync();
-            log.TicketId = t.Id;
-            await db.SaveChangesAsync();
-            await notify.NotifyPrimaryOrAllAsync(targetUser, $"Anruf: {who}", $"Ticket {t.Number} angelegt", $"tickets/{t.Id}");
-        }
-        else
-        {
-            await notify.NotifyPrimaryOrAllAsync(targetUser, $"Anruf: {who}", caller, company != null ? $"companies/{company.Id}" : "calls");
+            await notify.NotifyPrimaryOrAllAsync(targetUser, $"Anruf: {who}", "Neuer Ticket-Vorschlag", $"suggestions?s={sug.Id}");
         }
         events.RaiseData();
         return log;
     }
 
     /// <summary>Liefert eine URL zum Ã–ffnen im Browser (tel:, Softphone-Protokoll) oder null, wenn serverseitig gewÃ¤hlt wurde.</summary>
-    public async Task<string?> DialAsync(string number, string? extension)
+    public async Task<string?> DialAsync(string number, string? extension, string? userId = null)
     {
-        var s = await settings.GetAsync();
+        var s = await settings.GetForUserAsync(userId);
         var tpl = string.IsNullOrWhiteSpace(s.ClickToCallTemplate) ? "tel:{number}" : s.ClickToCallTemplate;
         var clean = new string(number.Where(c => char.IsDigit(c) || c == '+').ToArray());
         var url = tpl.Replace("{number}", Uri.EscapeDataString(clean)).Replace("{extension}", Uri.EscapeDataString(extension ?? ""));

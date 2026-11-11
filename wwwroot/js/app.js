@@ -5,15 +5,26 @@ window.qhd = {
         el._qhdInit = true;
         const stamp = () => new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
         const send = async (file, pasted) => {
-            const buf = new Uint8Array(await file.arrayBuffer());
             let name = file.name;
             if (pasted || !name || name === 'image.png') {
                 const ext = (file.type && file.type.split('/')[1]) || 'png';
                 name = 'Screenshot_' + stamp() + '.' + ext;
             }
-            try { await dotnet.invokeMethodAsync('OnFileFromJs', name, file.type || 'application/octet-stream', buf); }
+            try {
+                await dotnet.invokeMethodAsync('OnUploadStart', name);
+                const buf = new Uint8Array(await file.arrayBuffer());
+                await dotnet.invokeMethodAsync('OnFileFromJs', name, file.type || 'application/octet-stream', buf);
+            }
             catch (err) { console.error('qhd upload failed', err); }
         };
+        // Dateiauswahl-Button (input.qhd-pick innerhalb der Zone)
+        el.addEventListener('change', e => {
+            const inp = e.target;
+            if (!inp || !inp.classList || !inp.classList.contains('qhd-pick') || inp.closest('.qhd-drop') !== el) return;
+            const files = [...(inp.files || [])];
+            inp.value = '';
+            files.forEach(f => send(f, false));
+        });
         if (handlePaste) {
             // Capture-Phase: Bilder landen als Anhang, NICHT im Editor-Text
             el.addEventListener('paste', e => {

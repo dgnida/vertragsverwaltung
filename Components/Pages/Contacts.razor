@@ -1,4 +1,5 @@
 @page "/contacts"
+@inject GridSettingsService GridPrefs
 @inject IDbContextFactory<ApplicationDbContext> DbFactory
 @inject NavigationManager Nav
 @inject DialogService Dialog
@@ -8,7 +9,7 @@
     <RadzenText TextStyle="TextStyle.H4" class="rz-mb-0">Ansprechpartner</RadzenText>
     <RadzenButton Icon="person_add" Text="Neu" Click="@(() => Edit(null))" />
 </RadzenStack>
-<RadzenDataGrid Data="contacts" TItem="Contact" AllowFiltering="true" FilterMode="FilterMode.Simple" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive"
+<RadzenDataGrid @bind-Settings="grid.Value" AllowColumnResize="true" Data="contacts" TItem="Contact" AllowFiltering="true" FilterMode="FilterMode.Simple" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive"
                 AllowSorting="true" AllowPaging="true" PageSize="25" Density="Density.Compact">
     <Columns>
         <RadzenDataGridColumn Property="LastName" Title="Nachname" />
@@ -23,8 +24,9 @@
 </RadzenDataGrid>
 
 @code {
+    GridState grid = new();
     List<Contact> contacts = new();
-    protected override async Task OnInitializedAsync() => await Load();
+    protected override async Task OnInitializedAsync() { await GridPrefs.LoadAsync(grid, "contacts"); await Load(); }
     async Task Load()
     {
         await using var db = await DbFactory.CreateDbContextAsync();

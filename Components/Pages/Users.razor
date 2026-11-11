@@ -1,5 +1,6 @@
 @page "/users"
 @attribute [Authorize(Roles = "Admin")]
+@inject GridSettingsService GridPrefs
 @inject UserManager<ApplicationUser> UserManager
 @inject NotificationService Toast
 @inject PresenceService Presence
@@ -9,7 +10,7 @@
 <RadzenText TextStyle="TextStyle.H4">Benutzer</RadzenText>
 <RadzenRow Gap="1rem">
     <RadzenColumn Size="12" SizeMD="7">
-        <RadzenDataGrid Data="users" TItem="ApplicationUser" Density="Density.Compact" RowClick="@(a => Select(a.Data))" Style="cursor:pointer">
+        <RadzenDataGrid @bind-Settings="grid.Value" AllowColumnResize="true" Data="users" TItem="ApplicationUser" Density="Density.Compact" RowClick="@(a => Select(a.Data))" Style="cursor:pointer">
             <Columns>
                 <RadzenDataGridColumn Title="" Width="40px"><Template><RadzenIcon Icon="circle" IconColor="@(Presence.IsOnline(context.Id) ? Colors.Success : Colors.Base300)" Style="font-size:12px" /></Template></RadzenDataGridColumn>
                 <RadzenDataGridColumn Property="UserName" Title="Benutzername" />
@@ -44,12 +45,13 @@
 </RadzenRow>
 
 @code {
+    GridState grid = new();
     List<ApplicationUser> users = new();
     ApplicationUser? edit;
     bool isNew, isAdmin;
     string? password;
 
-    protected override async Task OnInitializedAsync() => await Load();
+    protected override async Task OnInitializedAsync() { await GridPrefs.LoadAsync(grid, "users"); await Load(); }
     async Task Load() => users = await UserManager.Users.OrderBy(u => u.UserName).ToListAsync();
 
     async Task Select(ApplicationUser u)

@@ -32,7 +32,7 @@
         </RadzenColumn>
         <RadzenColumn Size="12" SizeMD="6">
             <RadzenFormField Text="Standard-Ansprechpartner" Style="width:100%">
-                <RadzenDropDown TValue="int?" Data="contacts" TextProperty="FullName" ValueProperty="Id" @bind-Value="model.DefaultContactId" AllowClear="true" Disabled="@(contacts.Count == 0)" />
+                <RadzenDropDown TValue="int?" Data="contacts" TextProperty="FullName" ValueProperty="Id" @bind-Value="model.DefaultContactId" AllowClear="true" AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" FilterOperator="StringFilterOperator.Contains" Disabled="@(contacts.Count == 0)" />
             </RadzenFormField>
         </RadzenColumn>
         <RadzenColumn Size="12">

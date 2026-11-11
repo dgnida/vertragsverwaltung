@@ -81,7 +81,7 @@
         await using var db = await DbFactory.CreateDbContextAsync();
         articles = await db.KnowledgeArticles.OrderBy(a => a.Category).ThenBy(a => a.Title).ToListAsync();
         aiAvailable = await Ai.IsConfiguredAsync();
-        signature = (await Settings.GetAsync()).Signature;
+        signature = (await Settings.GetForUserAsync((await AuthState).User.UserId())).Signature;
         if (!string.IsNullOrEmpty(signature))
         {
             if (string.IsNullOrEmpty(draft.BodyHtml)) draft.BodyHtml = "<p><br></p>" + signature;

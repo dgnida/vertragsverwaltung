@@ -1,4 +1,5 @@
 @page "/knowledge"
+@inject GridSettingsService GridPrefs
 @inject IDbContextFactory<ApplicationDbContext> DbFactory
 @inject DialogService Dialog
 @inject NotificationService Toast
@@ -10,10 +11,12 @@
             <RadzenText TextStyle="TextStyle.H5" class="rz-mb-0">Standard-E-Mails</RadzenText>
             <RadzenButton Icon="add" Size="ButtonSize.Small" Click="@(() => current = new KnowledgeArticle())" />
         </RadzenStack>
-        <RadzenDataGrid Data="articles" TItem="KnowledgeArticle" AllowFiltering="true" FilterMode="FilterMode.Simple" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive"
+        <RadzenDataGrid @bind-Settings="grid.Value" AllowColumnResize="true" Data="articles" TItem="KnowledgeArticle" AllowFiltering="true" FilterMode="FilterMode.Simple" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive"
                         Density="Density.Compact" AllowSorting="true" RowClick="@(a => current = Clone(a.Data))" Style="cursor:pointer">
             <Columns>
-                <RadzenDataGridColumn Property="Category" Title="Kategorie" Width="120px" />
+                <RadzenDataGridColumn Property="Category" Title="Kategorie" Width="110px" />
+                <RadzenDataGridColumn Property="SubCategory" Title="Unterkat." Width="110px" />
+                <RadzenDataGridColumn Property="Product" Title="Produkt" Width="110px" />
                 <RadzenDataGridColumn Property="Title" Title="Titel" />
             </Columns>
         </RadzenDataGrid>
@@ -25,6 +28,8 @@
                 <RadzenRow Gap="1rem">
                     <RadzenColumn Size="12" SizeMD="6"><RadzenFormField Text="Titel" Style="width:100%"><RadzenTextBox @bind-Value="current.Title" /></RadzenFormField></RadzenColumn>
                     <RadzenColumn Size="12" SizeMD="6"><RadzenFormField Text="Kategorie" Style="width:100%"><RadzenAutoComplete @bind-Value="current.Category" Data="categories" /></RadzenFormField></RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="6"><RadzenFormField Text="Produkt" Style="width:100%"><RadzenAutoComplete @bind-Value="current.Product" Data="products" /></RadzenFormField></RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="6"><RadzenFormField Text="Unter-Kategorie" Style="width:100%"><RadzenAutoComplete @bind-Value="current.SubCategory" Data="SubCategoriesFor(current.Category)" Disabled="@string.IsNullOrWhiteSpace(current.Category)" /></RadzenFormField></RadzenColumn>
                     <RadzenColumn Size="12" SizeMD="6"><RadzenFormField Text="Betreff-Vorschlag" Style="width:100%"><RadzenTextBox @bind-Value="current.Subject" /></RadzenFormField></RadzenColumn>
                     <RadzenColumn Size="12" SizeMD="6"><RadzenFormField Text="Stichworte (für KI/Suche)" Style="width:100%"><RadzenTextBox @bind-Value="current.Keywords" /></RadzenFormField></RadzenColumn>
                     <RadzenColumn Size="12"><RadzenHtmlEditor @bind-Value="current.Body" Style="height:400px" /></RadzenColumn>
@@ -43,23 +48,31 @@
 </RadzenRow>
 
 @code {
+    GridState grid = new();
     List<KnowledgeArticle> articles = new();
     List<string> categories = new();
     KnowledgeArticle? current;
 
-    protected override async Task OnInitializedAsync() => await Load();
+    protected override async Task OnInitializedAsync() { await GridPrefs.LoadAsync(grid, "knowledge"); await Load(); }
     async Task Load()
     {
         await using var db = await DbFactory.CreateDbContextAsync();
         articles = await db.KnowledgeArticles.OrderBy(a => a.Category).ThenBy(a => a.Title).ToListAsync();
         categories = articles.Where(a => a.Category != null).Select(a => a.Category!).Distinct().ToList();
+        products = articles.Where(a => !string.IsNullOrWhiteSpace(a.Product)).Select(a => a.Product!).Distinct().OrderBy(p => p).ToList();
     }
-    static KnowledgeArticle Clone(KnowledgeArticle a) => new() { Id = a.Id, Title = a.Title, Category = a.Category, Keywords = a.Keywords, Subject = a.Subject, Body = a.Body };
+    List<string> products = new();
+    /// <summary>Unter-Kategorien, die bereits zur gewählten Kategorie verwendet werden.</summary>
+    List<string> SubCategoriesFor(string? category) => articles
+        .Where(a => !string.IsNullOrWhiteSpace(a.SubCategory) && string.Equals(a.Category, category, StringComparison.OrdinalIgnoreCase))
+        .Select(a => a.SubCategory!).Distinct().OrderBy(s => s).ToList();
+    static KnowledgeArticle Clone(KnowledgeArticle a) => new() { Id = a.Id, Title = a.Title, Category = a.Category, SubCategory = a.SubCategory, Product = a.Product, Keywords = a.Keywords, Subject = a.Subject, Body = a.Body };
     async Task Save()
     {
         if (string.IsNullOrWhiteSpace(current!.Title)) { Toast.Notify(NotificationSeverity.Warning, "Titel fehlt"); return; }
         await using var db = await DbFactory.CreateDbContextAsync();
         current.UpdatedAt = DateTime.Now;
+        if (string.IsNullOrWhiteSpace(current.Category)) current.SubCategory = null; // Unter-Kategorie nur mit Kategorie
         if (current.Id == 0) db.KnowledgeArticles.Add(current); else db.KnowledgeArticles.Update(current);
         await db.SaveChangesAsync();
         Toast.Notify(NotificationSeverity.Success, "Gespeichert");

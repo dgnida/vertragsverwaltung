@@ -11,14 +11,24 @@
 
 <PageTitle>Ticket-Vorschläge</PageTitle>
 <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" class="rz-mb-2">
-    <RadzenText TextStyle="TextStyle.H4" class="rz-mb-0">Ticket-Vorschläge aus E-Mails</RadzenText>
+    <RadzenText TextStyle="TextStyle.H4" class="rz-mb-0">Ticket-Vorschläge aus E-Mails und Anrufen</RadzenText>
     <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
         <RadzenButton Icon="merge" Text="@($"Zusammenfassen ({selected.Count})")" Disabled="@(selected.Count < 2)" ButtonStyle="ButtonStyle.Primary"
                       title="Ausgewählte Vorschläge zu einem Ticket-Vorschlag zusammenfassen" Click="Merge" />
         <RadzenButton Icon="rule" Text="Regeln & Sperrliste" Click="@(() => Nav.NavigateTo("suggestion-rules"))" Variant="Variant.Outlined" />
+        <RadzenButton Icon="history" Text="Abrufprotokoll" Click="ShowLog" Variant="Variant.Outlined" ButtonStyle="ButtonStyle.Secondary" />
+        <RadzenButton Icon="manage_search" Text="Erneut durchsuchen…" Disabled="polling" Click="Rescan" Variant="Variant.Outlined" ButtonStyle="ButtonStyle.Secondary"
+                      title="Mails ab einem Datum erneut prüfen – holt übersprungene Mails nach" />
         <RadzenButton Icon="sync" Text="Postfach jetzt abrufen" IsBusy="polling" Click="Poll" Variant="Variant.Outlined" />
     </RadzenStack>
 </RadzenStack>
+<RadzenText TextStyle="TextStyle.Caption" class="rz-mb-2">Letzter Abruf: @(lastPoll?.ToString("g") ?? "—")</RadzenText>
+@if (!string.IsNullOrEmpty(lastError))
+{
+    <RadzenAlert AlertStyle="AlertStyle.Danger" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" class="rz-mb-3">
+        <b>Postfach-Abruf fehlgeschlagen:</b> @lastError
+    </RadzenAlert>
+}
 
 @if (items.Count == 0) { <RadzenText>Keine offenen Vorschläge.</RadzenText> }
 
@@ -31,9 +41,17 @@
                 <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.25rem">
                     <RadzenCheckBox TValue="bool" Value="@selected.Contains(s.Id)" Change="@(v => { if (v) selected.Add(s.Id); else selected.Remove(s.Id); })"
                                     title="Zum Zusammenfassen auswählen" />
-                    <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0" Style="flex:1">@s.EmailMessage?.Date.ToString("g") · @(s.EmailMessage?.FromName) &lt;@s.EmailMessage?.From&gt;</RadzenText>
-                    <RadzenButton Icon="block" Text="Absender sperren" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" ButtonStyle="ButtonStyle.Danger"
-                                  title="Absender auf die Sperrliste setzen – neue E-Mails werden ignoriert" Click="@(() => Block(s, false))" />
+                    @if (s.EmailMessage == null && s.CallLog != null)
+                    {
+                        <RadzenIcon Icon="call" Style="font-size:1rem" title="Eingehender Anruf" />
+                        <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0" Style="flex:1">@s.CallLog.At.ToString("g") · Anruf von <b>@s.CallLog.CallerNumber</b></RadzenText>
+                    }
+                    else
+                    {
+                        <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0" Style="flex:1">@s.EmailMessage?.Date.ToString("g") · @(s.EmailMessage?.FromName) &lt;@s.EmailMessage?.From&gt;</RadzenText>
+                        <RadzenButton Icon="block" Text="Absender sperren" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" ButtonStyle="ButtonStyle.Danger"
+                                      title="Absender auf die Sperrliste setzen – neue E-Mails werden ignoriert" Click="@(() => Block(s, false))" />
+                    }
                     @if (s.EmailMessage != null && !MatchingService.IsFreeMail(s.EmailMessage.From))
                     {
                         <RadzenButton Icon="domain_disabled" Text="Domäne" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" ButtonStyle="ButtonStyle.Danger"
@@ -41,7 +59,17 @@
                     }
                 </RadzenStack>
                 <RadzenFormField Text="Ticket-Titel" Style="width:100%"><RadzenTextBox @bind-Value="s.SuggestedTitle" /></RadzenFormField>
-                <div class="qhd-mail-body rz-mt-2" style="max-height:220px"><pre style="white-space:pre-wrap;font-family:inherit;margin:0">@Short(s.EmailMessage?.BodyText)</pre></div>
+                @if (s.EmailMessage != null)
+                {
+                    <div class="qhd-mail-body rz-mt-2" style="max-height:220px"><pre style="white-space:pre-wrap;font-family:inherit;margin:0">@Short(s.EmailMessage.BodyText)</pre></div>
+                }
+                else if (s.CallLog != null)
+                {
+                    <RadzenText TextStyle="TextStyle.Body2" class="rz-mt-2">
+                        Unbekannte Rufnummer. Wählen Sie Firma und Ansprechpartner – die Nummer wird beim Ansprechpartner hinterlegt,
+                        damit der nächste Anruf automatisch zugeordnet wird. Ein neuer Ansprechpartner wird nur mit Nachnamen angelegt.
+                    </RadzenText>
+                }
                 @if (s.EmailMessage?.Attachments.Count > 0)
                 {
                     <RadzenText TextStyle="TextStyle.Caption">📎 @string.Join(", ", s.EmailMessage.Attachments.Select(a => a.FileName))</RadzenText>
@@ -53,10 +81,13 @@
                     {
                         <details class="rz-mb-1">
                             <summary style="cursor:pointer">
-                                <RadzenText TextStyle="TextStyle.Caption" Style="display:inline">@k.EmailMessage?.Date.ToString("g") · @(k.EmailMessage?.FromName ?? k.EmailMessage?.From) · @k.EmailMessage?.Subject</RadzenText>
+                                <RadzenText TextStyle="TextStyle.Caption" Style="display:inline">@(k.EmailMessage != null ? $"{k.EmailMessage.Date:g} · {k.EmailMessage.FromName ?? k.EmailMessage.From} · {k.EmailMessage.Subject}" : k.SourceText)</RadzenText>
                                 <RadzenButton Icon="call_split" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" title="Wieder als eigenen Vorschlag lösen" Click="@(() => Unmerge(k))" />
                             </summary>
-                            <div class="qhd-mail-body rz-mt-1" style="max-height:160px"><pre style="white-space:pre-wrap;font-family:inherit;margin:0">@Short(k.EmailMessage?.BodyText)</pre></div>
+                            @if (k.EmailMessage != null)
+                            {
+                                <div class="qhd-mail-body rz-mt-1" style="max-height:160px"><pre style="white-space:pre-wrap;font-family:inherit;margin:0">@Short(k.EmailMessage.BodyText)</pre></div>
+                            }
                         </details>
                     }
                 }
@@ -77,20 +108,20 @@
                     </RadzenStack>
                 }
                 <RadzenFormField Text="Ansprechpartner" Style="width:100%" class="rz-mt-2">
-                    <RadzenDropDown TValue="int?" Data="@(contacts.Where(c => c.CompanyId == s.CompanyId))" TextProperty="FullName" ValueProperty="Id" @bind-Value="s.ContactId" AllowClear="true" Placeholder="— neuen Ansprechpartner anlegen —" />
+                    <RadzenDropDown TValue="int?" Data="@(contacts.Where(c => c.CompanyId == s.CompanyId))" TextProperty="FullName" ValueProperty="Id" @bind-Value="s.ContactId" AllowClear="true" AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" FilterOperator="StringFilterOperator.Contains" Placeholder="— neuen Ansprechpartner anlegen —" />
                 </RadzenFormField>
                 @if (s.ContactId == null)
                 {
                     <RadzenStack Gap="0.25rem" class="rz-mt-2 rz-p-2" Style="border:1px dashed var(--rz-base-400);border-radius:4px">
                         <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem">
-                            <RadzenCheckBox @bind-Value="st.CreateContact" /> <RadzenText TextStyle="TextStyle.Subtitle2" class="rz-mb-0">Absender als Ansprechpartner aufnehmen</RadzenText>
+                            <RadzenCheckBox @bind-Value="st.CreateContact" /> <RadzenText TextStyle="TextStyle.Subtitle2" class="rz-mb-0">@(s.EmailMessage == null && s.CallLog != null ? "Anrufer" : "Absender") als Ansprechpartner aufnehmen</RadzenText>
                         </RadzenStack>
                         <RadzenStack Orientation="Orientation.Horizontal" Gap="0.25rem">
                             <RadzenTextBox @bind-Value="s.NewContactFirstName" Placeholder="Vorname" Disabled="!st.CreateContact" Style="flex:1" />
                             <RadzenTextBox @bind-Value="s.NewContactLastName" Placeholder="Nachname" Disabled="!st.CreateContact" Style="flex:1" />
                         </RadzenStack>
                         <RadzenTextBox @bind-Value="s.NewContactEmail" Placeholder="E-Mail" Disabled="!st.CreateContact" />
-                        <RadzenTextBox @bind-Value="s.NewContactPhone" Placeholder="Telefon (aus Signatur)" Disabled="!st.CreateContact" />
+                        <RadzenTextBox @bind-Value="s.NewContactPhone" Placeholder="@(s.CallLog != null ? "Telefon" : "Telefon (aus Signatur)")" Disabled="!st.CreateContact" />
                     </RadzenStack>
                 }
                 <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="0.5rem" class="rz-mt-3">
@@ -134,7 +165,7 @@
         {
             var st = state[s.Id];
             var t = await TicketSvc.AttachSuggestionAsync(s, st.TicketId!.Value, st.CreateContact, (await AuthState).User.UserId());
-            Toast.Notify(NotificationSeverity.Success, $"An {t.Number} angehängt", s.EmailMessage?.Subject);
+            Toast.Notify(NotificationSeverity.Success, $"An {t.Number} angehängt", s.EmailMessage?.Subject ?? s.CallLog?.CallerNumber);
             await Load();
         }
         catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "Fehler", ex.Message); }
@@ -154,18 +185,22 @@
         await Load();
     }
 
+    DateTime? lastPoll; string? lastError;
+
     async Task Load()
     {
         await using var db = await DbFactory.CreateDbContextAsync();
-        items = await db.TicketSuggestions.Include(s => s.EmailMessage).ThenInclude(e => e!.Attachments)
+        var st = await db.Settings.AsNoTracking().Select(x => new { x.ImapLastPoll, x.ImapLastError }).FirstOrDefaultAsync();
+        lastPoll = st?.ImapLastPoll; lastError = st?.ImapLastError;
+        items = await db.TicketSuggestions.Include(s => s.EmailMessage).ThenInclude(e => e!.Attachments).Include(s => s.CallLog)
             .Where(s => s.Status == SuggestionStatus.Offen).OrderByDescending(s => s.CreatedAt).ToListAsync();
         foreach (var i in items) if (!state.ContainsKey(i.Id)) state[i.Id] = new UiState { CreateCompany = !string.IsNullOrEmpty(i.NewCompanyName) };
         var openIds = items.Select(i => i.Id).ToList();
         selected.IntersectWith(openIds);
-        merged = (await db.TicketSuggestions.Include(s => s.EmailMessage)
+        merged = (await db.TicketSuggestions.Include(s => s.EmailMessage).Include(s => s.CallLog)
                 .Where(s => s.Status == SuggestionStatus.Zusammengefasst && s.MergedIntoId != null && openIds.Contains(s.MergedIntoId.Value)).ToListAsync())
             .GroupBy(s => s.MergedIntoId!.Value)
-            .ToDictionary(g => g.Key, g => g.OrderBy(x => x.EmailMessage?.Date).ToList());
+            .ToDictionary(g => g.Key, g => g.OrderBy(x => x.SourceDate).ToList());
         companies = await db.Companies.OrderBy(c => c.Name).ToListAsync();
         contacts = await db.Contacts.OrderBy(c => c.LastName).ToListAsync();
         tickets = (await db.Tickets.Include(t => t.Company).OrderByDescending(t => t.Id).Take(1000).ToListAsync())
@@ -247,13 +282,60 @@
         catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "Fehler", ex.Message); }
     }
 
+    DateTime rescanDate = DateTime.Today.AddDays(-3);
+
+    async Task Rescan()
+    {
+        var ok = await Dialog.OpenAsync("Postfach erneut durchsuchen", ds =>
+            @<RadzenStack Gap="0.75rem">
+                <RadzenText TextStyle="TextStyle.Body2" class="rz-mb-0">
+                    Normalerweise werden nur Mails geprüft, die nach dem letzten Abruf eingegangen sind. Hier werden alle Mails ab dem gewählten Datum
+                    noch einmal geprüft: Fehlende werden nachgeholt, vorhandene erkannt und nicht doppelt angelegt. Das Protokoll zeigt zu jeder Mail, wo sie gelandet ist.
+                </RadzenText>
+                <RadzenFormField Text="Mails prüfen ab"><RadzenDatePicker @bind-Value="rescanDate" DateFormat="dd.MM.yyyy" Max="DateTime.Today" /></RadzenFormField>
+                <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="0.5rem">
+                    <RadzenButton Text="Abbrechen" ButtonStyle="ButtonStyle.Light" Click="@(() => ds.Close(false))" />
+                    <RadzenButton Icon="manage_search" Text="Durchsuchen" Click="@(() => ds.Close(true))" />
+                </RadzenStack>
+            </RadzenStack>, new DialogOptions { Width = "560px" });
+        if (ok is not true) return;
+        polling = true;
+        StateHasChanged();
+        var r = await Mail.PollAsync(rescanFrom: rescanDate.Date);
+        polling = false;
+        await Load();
+        await ShowLines($"Erneute Prüfung ab {rescanDate:dd.MM.yyyy}", r.Lines.Select(l => (DateTime.Now, l)).ToList(), r.Error);
+    }
+
     async Task Poll()
     {
         polling = true;
-        var n = await Mail.PollAsync();
+        var r = await Mail.PollAsync();
         polling = false;
-        Toast.Notify(NotificationSeverity.Info, "Postfach abgerufen", $"{n} neue E-Mail(s)");
         await Load();
+        await ShowLines("Ergebnis des Abrufs", r.Lines.Select(l => (DateTime.Now, l)).ToList(), r.Error);
+    }
+
+    Task ShowLog() => ShowLines("Abrufprotokoll (seit Programmstart, neueste zuerst)", MailService.RecentPollLog, lastError);
+
+    async Task ShowLines(string title, List<(DateTime At, string Line)> lines, string? error)
+    {
+        await Dialog.OpenAsync(title, ds =>
+            @<RadzenStack Gap="0.25rem">
+                @if (lines.Count == 0)
+                {
+                    <RadzenText>Noch keine Einträge. Hier erscheint pro abgerufener E-Mail, was mit ihr passiert ist – z.B. „als Antwort Ticket … zugeordnet“, „Absender gesperrt“ oder „bereits vorhanden“.</RadzenText>
+                }
+                @foreach (var (at, l) in lines)
+                {
+                    <div style="@(l.StartsWith("FEHLER") ? "color:var(--rz-danger)" : "")">
+                        <span style="color:var(--rz-text-secondary-color);font-size:.8rem">@at.ToString("dd.MM. HH:mm")</span> @l
+                    </div>
+                }
+                <RadzenText TextStyle="TextStyle.Caption" class="rz-mt-2">
+                    Überwacht wird nur der in den Einstellungen eingetragene Ordner. Mails, die eine Postfach-Regel in einen anderen Ordner verschiebt, werden nicht gefunden.
+                </RadzenText>
+            </RadzenStack>, new DialogOptions { Width = "800px" });
     }
 
     void OnData() => InvokeAsync(async () => { await Load(); StateHasChanged(); });

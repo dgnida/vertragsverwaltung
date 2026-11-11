@@ -1,4 +1,5 @@
 @page "/companies/{Id:int}"
+@inject GridSettingsService GridPrefs
 @inject IDbContextFactory<ApplicationDbContext> DbFactory
 @inject NavigationManager Nav
 @inject DialogService Dialog
@@ -10,7 +11,7 @@
 <PageTitle>@company?.Name</PageTitle>
 @if (company == null) { <RadzenProgressBarCircular ShowValue="false" Mode="ProgressBarMode.Indeterminate" /> return; }
 
-<DropZone OnFile="Dropped">
+<DropZone OnFile="Dropped" ShowButton="true" ShowStatus="true" Accept=".eml,.csv,.xlsx" ButtonText="Datei importieren (.eml, .csv, .xlsx)">
 <RadzenStack Gap="1rem">
     <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" Wrap="FlexWrap.Wrap">
         <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem">
@@ -46,18 +47,20 @@
             <RadzenText TextStyle="TextStyle.H6" class="rz-mb-0">Ansprechpartner</RadzenText>
             <RadzenButton Icon="person_add" Text="Ansprechpartner" Size="ButtonSize.Small" Variant="Variant.Outlined" Click="@(() => EditContact(null))" />
         </RadzenStack>
-        <RadzenDataGrid Data="company.Contacts" TItem="Contact" Density="Density.Compact" AllowSorting="true" class="rz-mt-2">
+        @* Standard-Ansprechpartner (Favorit) immer oben auf Seite 1; Höhe begrenzt, Paging wie bei Tickets *@
+        <RadzenDataGrid @bind-Settings="contactsGrid.Value" AllowColumnResize="true" Data="@(company.Contacts.OrderByDescending(c => c.Id == company.DefaultContactId).ThenBy(c => c.LastName).ThenBy(c => c.FirstName))" TItem="Contact" Density="Density.Compact"
+                        AllowPaging="true" PageSize="8" AllowFiltering="true" FilterMode="FilterMode.Simple" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" LogicalFilterOperator="LogicalFilterOperator.And" PagerHorizontalAlign="HorizontalAlign.Left" Style="max-height:45vh" class="rz-mt-2">
             <Columns>
-                <RadzenDataGridColumn Title="" Width="48px" Sortable="false">
+                <RadzenDataGridColumn Title="" Width="48px" Sortable="false" Filterable="false">
                     <Template>@if (company.DefaultContactId == context.Id) { <RadzenIcon Icon="star" IconColor="@Colors.Warning" title="Standard-Ansprechpartner" /> }</Template>
                 </RadzenDataGridColumn>
-                <RadzenDataGridColumn Property="LastName" Title="Name"><Template>@context.Salutation @context.FullName</Template></RadzenDataGridColumn>
-                <RadzenDataGridColumn Property="Position" Title="Position" />
-                <RadzenDataGridColumn Property="Username" Title="Username" />
-                <RadzenDataGridColumn Property="Email" Title="E-Mail"><Template><RadzenLink Path="@($"mailto:{context.Email}")" Text="@context.Email" /></Template></RadzenDataGridColumn>
-                <RadzenDataGridColumn Property="Phone" Title="Telefon"><Template><PhoneLink Number="@context.Phone" /></Template></RadzenDataGridColumn>
-                <RadzenDataGridColumn Property="Mobile" Title="Mobil"><Template><PhoneLink Number="@context.Mobile" /></Template></RadzenDataGridColumn>
-                <RadzenDataGridColumn Title="" Width="160px" Sortable="false" TextAlign="TextAlign.End">
+                <RadzenDataGridColumn Property="LastName" FilterProperty="FullName" FilterOperator="FilterOperator.Contains" Title="Name"><Template>@context.Salutation @context.FullName</Template></RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="Position" FilterOperator="FilterOperator.Contains" Title="Position" />
+                <RadzenDataGridColumn Property="Username" FilterOperator="FilterOperator.Contains" Title="Username" />
+                <RadzenDataGridColumn Property="Email" FilterOperator="FilterOperator.Contains" Title="E-Mail"><Template><RadzenLink Path="@($"mailto:{context.Email}")" Text="@context.Email" /></Template></RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="Phone" FilterOperator="FilterOperator.Contains" Title="Telefon"><Template><PhoneLink Number="@context.Phone" /></Template></RadzenDataGridColumn>
+                <RadzenDataGridColumn Property="Mobile" FilterOperator="FilterOperator.Contains" Title="Mobil"><Template><PhoneLink Number="@context.Mobile" /></Template></RadzenDataGridColumn>
+                <RadzenDataGridColumn Title="" Width="160px" Sortable="false" Filterable="false" TextAlign="TextAlign.End">
                     <Template>
                         <RadzenButton Icon="confirmation_number" Size="ButtonSize.ExtraSmall" title="Ticket für diesen Ansprechpartner" Click="@(() => QuickTicket(context.Id))" />
                         <RadzenButton Icon="star" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" title="Als Standard setzen" Click="@(() => SetDefault(context))" />
@@ -76,7 +79,7 @@
                 <RadzenSwitch @bind-Value="showClosed" Name="showClosed" /><RadzenLabel Text="Erledigte anzeigen" Component="showClosed" />
             </RadzenStack>
         </RadzenStack>
-        <RadzenDataGrid Data="@(company.Tickets.Where(t => showClosed || t.IsOpen).OrderByDescending(t => t.Id))" TItem="Ticket" Density="Density.Compact" AllowPaging="true" PageSize="10" RowRender="@(a => a.Attributes.Add("class", a.Data.IsOpen ? "qhd-ticket-open" : "qhd-ticket-closed"))"
+        <RadzenDataGrid @bind-Settings="ticketsGrid.Value" AllowColumnResize="true" Data="@(company.Tickets.Where(t => showClosed || t.IsOpen).OrderByDescending(t => t.Id))" TItem="Ticket" Density="Density.Compact" AllowPaging="true" PageSize="10" RowRender="@(a => a.Attributes.Add("class", a.Data.IsOpen ? "qhd-ticket-open" : "qhd-ticket-closed"))"
                         RowClick="@(a => Nav.NavigateTo($"tickets/{a.Data.Id}"))" Style="cursor:pointer" class="rz-mt-2">
             <Columns>
                 <RadzenDataGridColumn Property="Id" Title="Nr." Width="100px"><Template>@context.Number</Template></RadzenDataGridColumn>
@@ -93,7 +96,7 @@
     {
         <RadzenCard>
             <RadzenText TextStyle="TextStyle.H6">E-Mails ohne Ticket</RadzenText>
-            <RadzenDataGrid Data="looseMails" TItem="EmailMessage" Density="Density.Compact">
+            <RadzenDataGrid @bind-Settings="mailsGrid.Value" AllowColumnResize="true" Data="looseMails" TItem="EmailMessage" Density="Density.Compact">
                 <Columns>
                     <RadzenDataGridColumn Property="Date" Title="Datum" FormatString="{0:g}" Width="140px" />
                     <RadzenDataGridColumn Property="From" Title="Von" />
@@ -108,6 +111,13 @@
 </DropZone>
 
 @code {
+    GridState contactsGrid = new(), ticketsGrid = new(), mailsGrid = new();
+    protected override async Task OnInitializedAsync()
+    {
+        await GridPrefs.LoadAsync(contactsGrid, "company-contacts");
+        await GridPrefs.LoadAsync(ticketsGrid, "company-tickets");
+        await GridPrefs.LoadAsync(mailsGrid, "company-mails");
+    }
     [Parameter] public int Id { get; set; }
     [CascadingParameter] Task<AuthenticationState> AuthState { get; set; }
     Company? company;

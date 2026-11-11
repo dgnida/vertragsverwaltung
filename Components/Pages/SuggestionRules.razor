@@ -1,4 +1,5 @@
 @page "/suggestion-rules"
+@inject GridSettingsService GridPrefs
 @inject IDbContextFactory<ApplicationDbContext> DbFactory
 @inject SuggestionRuleService RuleSvc
 @inject NotificationService Toast
@@ -23,7 +24,7 @@
                     <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" class="rz-mb-2">
                         <RadzenButton Icon="add" Text="Neue Regel" Size="ButtonSize.Small" Click="NewRule" />
                     </RadzenStack>
-                    <RadzenDataGrid Data="rules" TItem="SuggestionRule" Density="Density.Compact" RowClick="@(a => current = Clone(a.Data))" Style="cursor:pointer">
+                    <RadzenDataGrid @bind-Settings="rulesGrid.Value" AllowColumnResize="true" Data="rules" TItem="SuggestionRule" Density="Density.Compact" RowClick="@(a => current = Clone(a.Data))" Style="cursor:pointer">
                         <Columns>
                             <RadzenDataGridColumn Title="" Width="80px" Sortable="false">
                                 <Template Context="r">
@@ -110,7 +111,7 @@
                 <RadzenFormField Text="Notiz" Style="min-width:260px;flex:1"><RadzenTextBox @bind-Value="newNote" /></RadzenFormField>
                 <RadzenButton Icon="block" Text="Sperren" Click="AddBlock" Disabled="@string.IsNullOrWhiteSpace(newPattern)" />
             </RadzenStack>
-            <RadzenDataGrid @ref="blGrid" Data="blacklist" TItem="SenderBlacklistEntry" Density="Density.Compact" AllowFiltering="true" FilterMode="FilterMode.Simple"
+            <RadzenDataGrid @ref="blGrid" @bind-Settings="blGridState.Value" AllowColumnResize="true" Data="blacklist" TItem="SenderBlacklistEntry" Density="Density.Compact" AllowFiltering="true" FilterMode="FilterMode.Simple"
                             FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" AllowSorting="true" EditMode="DataGridEditMode.Single" RowUpdate="UpdateBlock">
                 <Columns>
                     <RadzenDataGridColumn Property="Pattern" Title="Absender / Domäne">
@@ -137,6 +138,7 @@
 </RadzenTabs>
 
 @code {
+    GridState rulesGrid = new(), blGridState = new();
     List<SuggestionRule> rules = new();
     List<SenderBlacklistEntry> blacklist = new();
     List<Company> companies = new();
@@ -165,7 +167,7 @@
         _ => ""
     };
 
-    protected override async Task OnInitializedAsync() => await Load();
+    protected override async Task OnInitializedAsync() { await GridPrefs.LoadAsync(rulesGrid, "suggestion-rules"); await GridPrefs.LoadAsync(blGridState, "sender-blacklist"); await Load(); }
 
     async Task Load()
     {

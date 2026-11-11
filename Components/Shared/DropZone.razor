@@ -3,6 +3,35 @@
 
 <div @ref="el" class="qhd-drop @Class" style="@Style">
     @ChildContent
+    @if (ShowButton || ShowStatus)
+    {
+        <div class="qhd-drop-tools">
+            @if (ShowButton)
+            {
+                @* Echte <label>/<input>: öffnet den Dateidialog ohne JS-Umweg (Browser verlangt direkte Benutzeraktion) *@
+                <label class="rz-button rz-button-sm rz-variant-outlined rz-primary rz-shade-default qhd-pick-label" style="cursor:pointer" @onclick:stopPropagation="true">
+                    <span class="rz-button-box"><i class="notranslate rz-button-icon-left rzi">folder_open</i><span class="rz-button-text">@ButtonText</span></span>
+                    <input type="file" class="qhd-pick" accept="@Accept" multiple style="display:none" />
+                </label>
+            }
+            @if (ShowStatus && status.Count > 0)
+            {
+                <RadzenStack Gap="0.25rem" class="rz-mt-2" Style="text-align:left">
+                    @foreach (var (name, state) in status)
+                    {
+                        <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem">
+                            @if (state == State.Done) { <RadzenIcon Icon="check_circle" IconColor="@Colors.Success" /> }
+                            else if (state == State.Error) { <RadzenIcon Icon="error" IconColor="@Colors.Danger" /> }
+                            else { <RadzenProgressBarCircular ShowValue="false" Mode="ProgressBarMode.Indeterminate" Size="ProgressBarCircularSize.ExtraSmall" /> }
+                            <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0">
+                                @name – @(state switch { State.Uploading => "wird hochgeladen …", State.Processing => "hochgeladen, wird eingearbeitet …", State.Done => "fertig", _ => "Fehler" })
+                            </RadzenText>
+                        </RadzenStack>
+                    }
+                </RadzenStack>
+            }
+        </div>
+    }
 </div>
 
 @code {
@@ -11,6 +40,16 @@
     [Parameter] public bool HandlePaste { get; set; }
     [Parameter] public string? Class { get; set; }
     [Parameter] public string? Style { get; set; }
+    /// <summary>Zeigt einen Button "Datei auswählen" (Alternative zu Drag &amp; Drop).</summary>
+    [Parameter] public bool ShowButton { get; set; }
+    [Parameter] public string ButtonText { get; set; } = "Datei auswählen";
+    /// <summary>accept-Attribut des Dateidialogs, z. B. ".csv,.xlsx".</summary>
+    [Parameter] public string? Accept { get; set; }
+    /// <summary>Zeigt den Fortschritt (hochladen / einarbeiten / fertig).</summary>
+    [Parameter] public bool ShowStatus { get; set; }
+
+    enum State { Uploading, Processing, Done, Error }
+    readonly List<(string Name, State State)> status = new();
 
     ElementReference el;
     DotNetObjectReference<DropZone>? self;
@@ -22,9 +61,34 @@
         await JS.InvokeVoidAsync("qhd.initDropZone", el, self, HandlePaste);
     }
 
+    void Set(string name, State s)
+    {
+        var i = status.FindIndex(x => x.Name == name && x.State is State.Uploading or State.Processing);
+        if (i >= 0) status[i] = (name, s); else status.Insert(0, (name, s));
+        while (status.Count > 5) status.RemoveAt(status.Count - 1);
+    }
+
+    [JSInvokable]
+    public Task OnUploadStart(string name) => InvokeAsync(() =>
+    {
+        if (!ShowStatus) return;
+        Set(name, State.Uploading);
+        StateHasChanged();
+    });
+
     [JSInvokable]
     public Task OnFileFromJs(string name, string contentType, byte[] data)
-        => InvokeAsync(() => OnFile.InvokeAsync(new DraftAttachment { FileName = name, ContentType = contentType, Data = data }));
+        => InvokeAsync(async () =>
+        {
+            if (ShowStatus) { Set(name, State.Processing); StateHasChanged(); await Task.Yield(); }
+            try
+            {
+                await OnFile.InvokeAsync(new DraftAttachment { FileName = name, ContentType = contentType, Data = data });
+                if (ShowStatus) Set(name, State.Done);
+            }
+            catch { if (ShowStatus) Set(name, State.Error); throw; }
+            finally { if (ShowStatus) StateHasChanged(); }
+        });
 
     public void Dispose() => self?.Dispose();
 }

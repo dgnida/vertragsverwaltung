@@ -1,5 +1,6 @@
 @page "/"
 @implements IDisposable
+@inject GridSettingsService GridPrefs
 @inject IDbContextFactory<ApplicationDbContext> DbFactory
 @inject AppEvents Events
 @inject PresenceService Presence
@@ -16,14 +17,14 @@
                 <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center">
                     <RadzenText TextStyle="TextStyle.H6" class="rz-mb-0">Offene Tickets ohne Termin (@openNoDate.Count)</RadzenText>
                     <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" AlignItems="AlignItems.Center">
-                        <RadzenSwitch @bind-Value="onlyMine" Change="@(_ => Load())" /> <RadzenText TextStyle="TextStyle.Body2" class="rz-mb-0">nur meine</RadzenText>
+                        <RadzenSwitch @bind-Value="onlyMine" Change="@(_ => OnlyMineChanged())" /> <RadzenText TextStyle="TextStyle.Body2" class="rz-mb-0">nur meine</RadzenText>
                         @if (pendingSuggestions > 0)
                         {
                             <RadzenButton Icon="move_to_inbox" Text="@($"{pendingSuggestions} Vorschläge")" ButtonStyle="ButtonStyle.Warning" Size="ButtonSize.Small" Click="@(() => Nav.NavigateTo("suggestions"))" />
                         }
                     </RadzenStack>
                 </RadzenStack>
-                <RadzenDataGrid Data="openNoDate" TItem="Ticket" AllowSorting="true" AllowPaging="true" PageSize="10" Density="Density.Compact"
+                <RadzenDataGrid @bind-Settings="grid.Value" AllowColumnResize="true" Data="openNoDate" TItem="Ticket" AllowSorting="true" AllowPaging="true" PageSize="10" Density="Density.Compact"
                                 RowClick="@(a => Nav.NavigateTo($"tickets/{a.Data.Id}"))" Style="cursor:pointer" class="rz-mt-2">
                     <Columns>
                         <RadzenDataGridColumn Property="Id" Title="Nr." Width="90px"><Template>@context.Number</Template></RadzenDataGridColumn>
@@ -39,12 +40,15 @@
 
             <RadzenCard>
                 <RadzenText TextStyle="TextStyle.H6">Termine</RadzenText>
+                @if (prefsLoaded)
+                {
                 <RadzenScheduler TItem="Appointment" Data="appointments" StartProperty="Start" EndProperty="End" TextProperty="Text"
-                                 SelectedIndex="1" Style="height:560px" AppointmentSelect="@(a => Nav.NavigateTo($"tickets/{a.Data.Id}"))">
+                                 SelectedIndex="calendarView" LoadData="OnSchedulerLoad" Style="height:560px" AppointmentSelect="@(a => Nav.NavigateTo($"tickets/{a.Data.Id}"))">
                     <RadzenDayView StartTime="TimeSpan.FromHours(7)" EndTime="TimeSpan.FromHours(19)" />
                     <RadzenWeekView StartTime="TimeSpan.FromHours(7)" EndTime="TimeSpan.FromHours(19)" />
                     <RadzenMonthView />
                 </RadzenScheduler>
+                }
             </RadzenCard>
         </RadzenStack>
     </RadzenColumn>
@@ -107,11 +111,37 @@
 </RadzenRow>
 
 @code {
+    GridState grid = new();
     public class Appointment { public int Id { get; set; } public DateTime Start { get; set; } public DateTime End { get; set; } public string Text { get; set; } = ""; }
 
     [CascadingParameter] Task<AuthenticationState> AuthState { get; set; }
     string? userId, userName;
-    bool onlyMine;
+    bool onlyMine, prefsLoaded;
+    int calendarView = 1; // 0 = Tag, 1 = Woche, 2 = Monat
+
+    async Task OnlyMineChanged()
+    {
+        await SavePrefs();
+        await Load();
+    }
+
+    async Task OnSchedulerLoad(SchedulerLoadDataEventArgs args)
+    {
+        var idx = args.View switch { RadzenDayView => 0, RadzenMonthView => 2, _ => 1 };
+        if (idx == calendarView) return;
+        calendarView = idx;
+        await SavePrefs();
+    }
+
+    /// <summary>Dashboard-Ansicht (Kalender, "nur meine") je Benutzer merken.</summary>
+    async Task SavePrefs()
+    {
+        if (userId == null) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        await db.Users.Where(x => x.Id == userId).ExecuteUpdateAsync(s => s
+            .SetProperty(x => x.DashboardCalendarView, calendarView)
+            .SetProperty(x => x.DashboardOnlyMine, onlyMine));
+    }
     List<Ticket> openNoDate = new();
     List<Appointment> appointments = new();
     List<CallLog> calls = new();
@@ -123,11 +153,18 @@
 
     protected override async Task OnInitializedAsync()
     {
+        await GridPrefs.LoadAsync(grid, "dashboard-open-nodate");
         var u = (await AuthState).User;
         userId = u.UserId(); userName = u.FindFirst("DisplayName")?.Value ?? u.Identity?.Name;
         Events.DataChanged += OnChanged;
         Events.PresenceChanged += OnPresence;
         Events.ChatReceived += OnChat;
+        await using (var db = await DbFactory.CreateDbContextAsync())
+        {
+            var me = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.Id == userId);
+            if (me != null) { onlyMine = me.DashboardOnlyMine; calendarView = Math.Clamp(me.DashboardCalendarView ?? 1, 0, 2); }
+        }
+        prefsLoaded = true;
         await Load();
         await LoadChat();
     }

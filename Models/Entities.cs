@@ -8,6 +8,26 @@ public class ApplicationUser : IdentityUser
     public string? DisplayName { get; set; }
     /// <summary>NFON-Nebenstelle des Mitarbeiters (Anrufzuordnung und Click-to-Call).</summary>
     public string? PhoneExtension { get; set; }
+
+    // Persönliches Versand-Konto (SMTP). Leere Absender-Adresse = globales Konto aus den Einstellungen.
+    public string? SmtpHost { get; set; }
+    public int? SmtpPort { get; set; }
+    public string? SmtpUser { get; set; }
+    public string? SmtpPasswordEnc { get; set; }
+    public string? SenderAddress { get; set; }
+    public string? SenderName { get; set; }
+    public string? Signature { get; set; }
+    public bool? SaveSentCopy { get; set; }
+    public string? SentImapHost { get; set; }
+    public int? SentImapPort { get; set; }
+    public string? SentFolder { get; set; }
+    /// <summary>Persönliche Click-to-Call-Vorlage (leer = globale Vorlage).</summary>
+    public string? ClickToCallTemplate { get; set; }
+
+    // Dashboard-Ansicht merken
+    public int? DashboardCalendarView { get; set; }
+    public bool DashboardOnlyMine { get; set; }
+
     public string Name => string.IsNullOrWhiteSpace(DisplayName) ? (UserName ?? "") : DisplayName!;
 }
 
@@ -129,8 +149,11 @@ public enum SuggestionStatus { Offen, Angenommen, Abgelehnt, Zusammengefasst }
 public class TicketSuggestion
 {
     public int Id { get; set; }
-    public int EmailMessageId { get; set; }
+    /// <summary>Quelle des Vorschlags: entweder eine E-Mail oder ein Anruf.</summary>
+    public int? EmailMessageId { get; set; }
     public EmailMessage? EmailMessage { get; set; }
+    public int? CallLogId { get; set; }
+    public CallLog? CallLog { get; set; }
     public SuggestionStatus Status { get; set; } = SuggestionStatus.Offen;
     public int? CompanyId { get; set; }
     public Company? Company { get; set; }
@@ -148,6 +171,13 @@ public class TicketSuggestion
     /// <summary>Gesetzt, wenn dieser Vorschlag in einem anderen Vorschlag aufgegangen ist.</summary>
     public int? MergedIntoId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.Now;
+
+    /// <summary>Zeitpunkt der Quelle (E-Mail-Datum bzw. Anrufzeit).</summary>
+    public DateTime SourceDate => EmailMessage?.Date ?? CallLog?.At ?? CreatedAt;
+
+    /// <summary>Text für die Ticket-Beschreibung.</summary>
+    public string SourceText => EmailMessage?.BodyText
+        ?? (CallLog != null ? $"Eingehender Anruf von {CallLog.CallerNumber} am {CallLog.At:g}" : "");
 }
 
 public class KnowledgeArticle
@@ -155,6 +185,9 @@ public class KnowledgeArticle
     public int Id { get; set; }
     [Required] public string Title { get; set; } = "";
     public string? Category { get; set; }
+    /// <summary>Unter-Kategorie (abhängig von der Kategorie)</summary>
+    public string? SubCategory { get; set; }
+    public string? Product { get; set; }
     public string? Keywords { get; set; }
     public string? Subject { get; set; }
     public string Body { get; set; } = "";
@@ -245,6 +278,16 @@ public class AppSettings
     /// <summary>{number}/{extension} werden ersetzt. http(s)â€¦ = serverseitiger GET, sonst Link (z.B. tel:{number}).</summary>
     public string? ClickToCallTemplate { get; set; } = "tel:{number}";
     public string? DefaultTicketTitle { get; set; } = "Support-Ticket";
+}
+
+/// <summary>Benutzerabhängige Einstellungen eines Datengitters (Spaltenbreiten, Sortierung, Filter, Seitengröße) als JSON.</summary>
+public class UserGridSetting
+{
+    public int Id { get; set; }
+    [Required] public string UserId { get; set; } = "";
+    [Required] public string GridKey { get; set; } = "";
+    public string Json { get; set; } = "";
+    public DateTime UpdatedAt { get; set; } = DateTime.Now;
 }
 
 /// <summary>Gesperrter Absender: vollständige Adresse (max@firma.de) oder ganze Domäne (@firma.de).</summary>

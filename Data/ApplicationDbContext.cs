@@ -22,6 +22,7 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<AppSettings> Settings => Set<AppSettings>();
     public DbSet<SenderBlacklistEntry> SenderBlacklist => Set<SenderBlacklistEntry>();
     public DbSet<SuggestionRule> SuggestionRules => Set<SuggestionRule>();
+    public DbSet<UserGridSetting> UserGridSettings => Set<UserGridSetting>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -38,10 +39,12 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
         b.Entity<TicketSuggestion>().HasOne(s => s.Contact).WithMany().HasForeignKey(s => s.ContactId).OnDelete(DeleteBehavior.SetNull);
         b.Entity<TicketSuggestion>().HasOne(s => s.Company).WithMany().HasForeignKey(s => s.CompanyId).OnDelete(DeleteBehavior.SetNull);
         b.Entity<TicketSuggestion>().HasOne(s => s.EmailMessage).WithMany().HasForeignKey(s => s.EmailMessageId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<TicketSuggestion>().HasOne(s => s.CallLog).WithMany().HasForeignKey(s => s.CallLogId).OnDelete(DeleteBehavior.SetNull);
         b.Entity<CallLog>().HasOne(s => s.Contact).WithMany().HasForeignKey(s => s.ContactId).OnDelete(DeleteBehavior.SetNull);
         b.Entity<CallLog>().HasOne(s => s.Company).WithMany().HasForeignKey(s => s.CompanyId).OnDelete(DeleteBehavior.SetNull);
         b.Entity<AppSettings>().Property(s => s.Id).ValueGeneratedNever();
         b.Entity<SuggestionRule>().HasOne(r => r.TargetCompany).WithMany().HasForeignKey(r => r.TargetCompanyId).OnDelete(DeleteBehavior.SetNull);
         b.Entity<SenderBlacklistEntry>().HasIndex(x => x.Pattern);
+        b.Entity<UserGridSetting>().HasIndex(x => new { x.UserId, x.GridKey }).IsUnique();
     }
 }

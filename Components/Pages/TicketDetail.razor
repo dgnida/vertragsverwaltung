@@ -6,6 +6,7 @@
 @inject NotificationService Toast
 @inject MailService Mail
 @inject AppEvents Events
+@inject TicketService TicketSvc
 
 <PageTitle>@ticket?.Number</PageTitle>
 @if (ticket == null) { <RadzenProgressBarCircular ShowValue="false" Mode="ProgressBarMode.Indeterminate" /> return; }
@@ -36,7 +37,12 @@
             {
                 <RadzenButton Icon="check" Text="Erledigt" ButtonStyle="ButtonStyle.Success" Click="CloseTicket" />
             }
+            else
+            {
+                <RadzenButton Icon="lock_open" Text="Wieder öffnen" ButtonStyle="ButtonStyle.Warning" title="Ticket erneut öffnen (Status „In Bearbeitung“)" Click="ReopenTicket" />
+            }
             <RadzenButton Icon="save" Text="Speichern" Click="@(() => Save())" />
+            <RadzenButton Icon="delete" ButtonStyle="ButtonStyle.Danger" Variant="Variant.Outlined" title="Ticket löschen" Click="DeleteTicket" />
         </RadzenStack>
     </RadzenStack>
 
@@ -46,6 +52,7 @@
             <RadzenIcon Icon="task_alt" />
             <span><b>Dieses Ticket ist @(ticket.Status == TicketStatus.Geschlossen ? "geschlossen" : "erledigt")</b>@(ticket.ClosedAt != null ? $" (seit {ticket.ClosedAt:g})" : "").
                 Eine neue Antwort des Kunden öffnet es automatisch wieder.</span>
+            <RadzenButton Icon="lock_open" Text="Wieder öffnen" Size="ButtonSize.Small" Variant="Variant.Outlined" Style="margin-left:auto" Click="ReopenTicket" />
         </div>
     }
     <RadzenCard class="@(ticket.IsOpen ? "" : "qhd-ticket-closed-card")">
@@ -61,7 +68,7 @@
             </RadzenColumn>
             <RadzenColumn Size="12" SizeMD="3">
                 <RadzenFormField Text="Ansprechpartner" Style="width:100%">
-                    <RadzenDropDown TValue="int?" Data="contacts" TextProperty="FullName" ValueProperty="Id" @bind-Value="ticket.ContactId" AllowClear="true" />
+                    <RadzenDropDown TValue="int?" Data="contacts" TextProperty="FullName" ValueProperty="Id" @bind-Value="ticket.ContactId" AllowClear="true" AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" FilterOperator="StringFilterOperator.Contains" />
                 </RadzenFormField>
             </RadzenColumn>
             <RadzenColumn Size="12" SizeMD="3">
@@ -251,6 +258,21 @@
     }
 
     async Task CloseTicket() { ticket!.Status = TicketStatus.Erledigt; await Save(); }
+    async Task ReopenTicket() { ticket!.Status = TicketStatus.InBearbeitung; await Save(false); Toast.Notify(NotificationSeverity.Success, "Ticket wieder geöffnet"); }
+
+    async Task DeleteTicket()
+    {
+        if (await Dialog.Confirm($"Ticket {ticket!.Number} „{ticket.Title}“ endgültig löschen? Notizen werden mitgelöscht, zugeordnete E-Mails und Anrufe bleiben ohne Ticket erhalten. Das lässt sich nicht rückgängig machen.",
+                "Ticket löschen", new ConfirmOptions { OkButtonText = "Löschen", CancelButtonText = "Abbrechen" }) != true) return;
+        try
+        {
+            var back = ticket.CompanyId != null ? $"companies/{ticket.CompanyId}" : "tickets";
+            await TicketSvc.DeleteAsync(ticket.Id);
+            Toast.Notify(NotificationSeverity.Success, $"{ticket.Number} gelöscht");
+            Nav.NavigateTo(back);
+        }
+        catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "Fehler", ex.Message); }
+    }
 
     async Task AddNote()
     {

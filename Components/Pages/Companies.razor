@@ -1,4 +1,5 @@
 @page "/companies"
+@inject GridSettingsService GridPrefs
 @inject IDbContextFactory<ApplicationDbContext> DbFactory
 @inject NavigationManager Nav
 @inject DialogService Dialog
@@ -12,7 +13,7 @@
     </RadzenStack>
 </RadzenStack>
 
-<RadzenDataGrid Data="Filtered" TItem="Row" AllowSorting="true" AllowPaging="true" PageSize="25" Density="Density.Compact"
+<RadzenDataGrid @bind-Settings="grid.Value" AllowColumnResize="true" Data="Filtered" TItem="Row" AllowSorting="true" AllowPaging="true" PageSize="25" Density="Density.Compact"
                 RowClick="@(a => Nav.NavigateTo($"companies/{a.Data.Id}"))" Style="cursor:pointer">
     <Columns>
         <RadzenDataGridColumn Property="Name" Title="Name" />
@@ -26,13 +27,14 @@
 </RadzenDataGrid>
 
 @code {
+    GridState grid = new();
     record Row(int Id, string Name, string? City, string? Domains, string? Phone, string? Support, int Contacts, int OpenTickets);
     List<Row> rows = new();
     string? search;
     IEnumerable<Row> Filtered => string.IsNullOrWhiteSpace(search) ? rows
         : rows.Where(r => $"{r.Name} {r.City} {r.Domains} {r.Phone}".Contains(search, StringComparison.OrdinalIgnoreCase));
 
-    protected override async Task OnInitializedAsync() => await Load();
+    protected override async Task OnInitializedAsync() { await GridPrefs.LoadAsync(grid, "companies"); await Load(); }
 
     async Task Load()
     {
