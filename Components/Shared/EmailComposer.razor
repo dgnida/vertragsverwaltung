@@ -24,7 +24,7 @@
             </RadzenFormField>
             <RadzenButton Icon="auto_awesome" Text="KI-Vorschlag" ButtonStyle="ButtonStyle.Secondary" IsBusy="aiBusy" BusyText="KI denkt nach…"
                           Click="AiSuggest" Disabled="@(!aiAvailable || string.IsNullOrEmpty(RequestText))"
-                          title="@(aiAvailable ? "Passende Standard-E-Mails wählen und als Antwort umformulieren" : "Kein KI-API-Key hinterlegt (Einstellungen → KI)")" />
+                          title="@(aiAvailable ? "Antwort aus Wissensdatenbank und ähnlichen vergangenen Tickets vorschlagen" : "Kein KI-API-Key hinterlegt (Einstellungen → KI)")" />
             <RadzenTextBox @bind-Value="aiInstruction" Placeholder="Zusatzanweisung für die KI (optional)" Style="flex:1;min-width:200px" />
         </RadzenStack>
         @if (!string.IsNullOrEmpty(aiReasoning))
@@ -113,7 +113,7 @@
         try
         {
             var user = (await AuthState).User.FindFirst("DisplayName")?.Value;
-            var r = await Ai.SuggestReplyAsync(RequestSubject ?? draft.Subject, RequestText ?? "", ContactName, user, aiInstruction);
+            var r = await Ai.SuggestReplyAsync(RequestSubject ?? draft.Subject, RequestText ?? "", ContactName, user, aiInstruction, draft.TicketId);
             draft.BodyHtml = r.BodyHtml + (string.IsNullOrEmpty(signature) ? "" : signature);
             if (string.IsNullOrWhiteSpace(draft.Subject)) draft.Subject = r.Subject;
             aiReasoning = r.Reasoning;

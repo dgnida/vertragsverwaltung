@@ -108,3 +108,16 @@ a:focus {
 .qhd-import-spec th { font-weight: 600; background: var(--rz-base-100); }
 .qhd-import-spec td:first-child { white-space: nowrap; }
 .qhd-import-spec code { display: inline-block; margin: 0 .25rem .2rem 0; padding: 0 .3rem; border-radius: 3px; background: var(--rz-base-200); font-size: .8rem; }
+
+/* Dunkelmodus: Text in allen Eingabefeldern und Editoren einheitlich weiß – auch eingefügter/formatierter Text im
+   E-Mail-Editor. (Beim Versand werden helle Schriftfarben zusätzlich entfernt, damit der Empfänger nicht weiße Schrift erhält.) */
+html.qhd-dark input, html.qhd-dark textarea, html.qhd-dark select,
+html.qhd-dark .rz-textbox, html.qhd-dark .rz-textarea, html.qhd-dark .rz-inputtext,
+html.qhd-dark .rz-dropdown-label, html.qhd-dark .rz-autocomplete-input, html.qhd-dark .rz-spinner-input,
+html.qhd-dark .rz-html-editor-content, html.qhd-dark .rz-html-editor-content *,
+html.qhd-dark .rz-panel-menu .rz-navigation-item-text, html.qhd-dark .rz-panel-menu .rz-navigation-item-icon {
+    color: #fff !important;
+    -webkit-text-fill-color: #fff;
+}
+html.qhd-dark .rz-html-editor-content a { color: #8ab4ff !important; -webkit-text-fill-color: #8ab4ff; }
+html.qhd-dark input::placeholder, html.qhd-dark textarea::placeholder { color: rgba(255,255,255,.5) !important; -webkit-text-fill-color: rgba(255,255,255,.5); }

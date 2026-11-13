@@ -22,22 +22,20 @@ public class SettingsService(IDbContextFactory<ApplicationDbContext> dbf, IDataP
         return s;
     }
 
-    /// <summary>Einstellungen aus Sicht eines Benutzers: hat er ein eigenes Versand-Konto (Absender-Adresse gesetzt),
-    /// ersetzt es das globale; ebenso eine eigene Click-to-Call-Vorlage.</summary>
+    /// <summary>Einstellungen aus Sicht eines Benutzers: das Versand-Konto (Absender, SMTP, Signatur) kommt
+    /// ausschließlich aus den persönlichen Einstellungen; ebenso eine eigene Click-to-Call-Vorlage.</summary>
     public async Task<AppSettings> GetForUserAsync(string? userId)
     {
         var s = await GetAsync();
+        s.SmtpHost = s.SmtpUser = s.SmtpPasswordEnc = s.SenderAddress = s.SenderName = s.Signature = s.SentImapHost = s.SentFolder = null;
         if (string.IsNullOrEmpty(userId)) return s;
         await using var db = await dbf.CreateDbContextAsync();
         var u = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.Id == userId);
         if (u == null) return s;
-        if (!string.IsNullOrWhiteSpace(u.SenderAddress) && !string.IsNullOrWhiteSpace(u.SmtpHost))
-        {
-            s.SmtpHost = u.SmtpHost; s.SmtpPort = u.SmtpPort ?? 587; s.SmtpUser = u.SmtpUser; s.SmtpPasswordEnc = u.SmtpPasswordEnc;
-            s.SenderAddress = u.SenderAddress; s.SenderName = string.IsNullOrWhiteSpace(u.SenderName) ? u.Name : u.SenderName;
-            s.Signature = u.Signature; s.SaveSentCopy = u.SaveSentCopy ?? true;
-            s.SentImapHost = u.SentImapHost; s.SentImapPort = u.SentImapPort ?? 993; s.SentFolder = u.SentFolder;
-        }
+        s.SmtpHost = u.SmtpHost; s.SmtpPort = u.SmtpPort ?? 587; s.SmtpUser = u.SmtpUser; s.SmtpPasswordEnc = u.SmtpPasswordEnc;
+        s.SenderAddress = u.SenderAddress; s.SenderName = string.IsNullOrWhiteSpace(u.SenderName) ? u.Name : u.SenderName;
+        s.Signature = u.Signature; s.SaveSentCopy = u.SaveSentCopy ?? true;
+        s.SentImapHost = u.SentImapHost; s.SentImapPort = u.SentImapPort ?? 993; s.SentFolder = u.SentFolder;
         if (!string.IsNullOrWhiteSpace(u.ClickToCallTemplate)) s.ClickToCallTemplate = u.ClickToCallTemplate;
         return s;
     }

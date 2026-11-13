@@ -5,7 +5,7 @@ public static class AppInfo
 {
     public const string ProductName = "Quick HelpDesk";
     public const string Manufacturer = "Quick-Assets UG";
-    public const string Version = "1.1.0";
+    public const string Version = "0.0.2";
 
     public static string Copyright => $"© {DateTime.Now.Year} {Manufacturer}";
 }

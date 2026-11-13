@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 ﻿using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -22,7 +23,7 @@ public class AiService(IHttpClientFactory http, SettingsService settings, IDbCon
 
     public async Task<bool> IsConfiguredAsync() => !string.IsNullOrEmpty(KeyFor(await settings.GetAsync()));
 
-    public async Task<AiSuggestion> SuggestReplyAsync(string requestSubject, string requestText, string? contactName, string? userName, string? extraInstruction)
+    public async Task<AiSuggestion> SuggestReplyAsync(string requestSubject, string requestText, string? contactName, string? userName, string? extraInstruction, int? currentTicketId = null)
     {
         var s = await settings.GetAsync();
         var key = KeyFor(s) ?? throw new InvalidOperationException($"Kein API-Key für {s.AiProvider} hinterlegt (Einstellungen → KI).");
@@ -31,19 +32,27 @@ public class AiService(IHttpClientFactory http, SettingsService settings, IDbCon
         var articles = await db.KnowledgeArticles.AsNoTracking().ToListAsync();
         var kb = string.Join("\n\n", articles.Select(a =>
             $"<artikel id=\"{a.Id}\" titel=\"{a.Title}\" kategorie=\"{a.Category}\" unterkategorie=\"{a.SubCategory}\" produkt=\"{a.Product}\" stichworte=\"{a.Keywords}\">\nBetreff: {a.Subject}\n{MailService.HtmlToText(a.Body)}\n</artikel>"));
+        var past = await SimilarTicketsAsync(db, requestSubject + "\n" + requestText, currentTicketId);
 
         var system = """
-            Du bist Assistent im technischen Support. Du erhältst eine Kundenanfrage und eine Wissensdatenbank aus Standard-E-Mails.
-            Wähle die passenden Artikel (auch mehrere) und formuliere daraus eine individuelle, freundliche Antwort auf Deutsch,
-            die konkret auf die Anfrage eingeht. Kombiniere Inhalte mehrerer Artikel, wenn sinnvoll. Erfinde keine technischen Fakten,
-            die nicht in der Wissensdatenbank stehen; wenn Informationen fehlen, formuliere eine Rückfrage.
+            Du bist Assistent im technischen Support. Du erhältst eine Kundenanfrage, eine Wissensdatenbank aus Standard-E-Mails
+            und ähnliche, bereits bearbeitete Tickets (inkl. der damals versendeten Antworten und Notizen).
+            Wähle die passenden Artikel (auch mehrere) und nutze die Lösungen aus vergangenen Tickets, um eine individuelle,
+            freundliche Antwort auf Deutsch zu formulieren, die konkret auf die Anfrage eingeht. Kombiniere Inhalte, wenn sinnvoll.
+            Übernimm aus vergangenen Tickets keine kundenspezifischen Daten (Namen, Zugangsdaten, Adressen) anderer Kunden.
+            Erfinde keine technischen Fakten, die weder in der Wissensdatenbank noch in vergangenen Tickets stehen;
+            wenn Informationen fehlen, formuliere eine Rückfrage.
             Schreibe aus Firmensicht (wir), in kurzen Absätzen, ohne Signatur.
-            Antworte AUSSCHLIESSLICH mit JSON: {"articleIds":[..], "subject":"...", "bodyHtml":"<p>...</p>", "reasoning":"kurz, warum diese Artikel"}
+            Antworte AUSSCHLIESSLICH mit JSON: {"articleIds":[..], "subject":"...", "bodyHtml":"<p>...</p>", "reasoning":"kurz, warum diese Artikel bzw. Tickets (Ticketnummern nennen)"}
             """;
         var user = $"""
             <wissensdatenbank>
             {kb}
             </wissensdatenbank>
+
+            <vergangene_tickets>
+            {past}
+            </vergangene_tickets>
 
             <anfrage>
             Ansprechpartner: {contactName}
@@ -64,6 +73,53 @@ public class AiService(IHttpClientFactory http, SettingsService settings, IDbCon
             json["subject"]?.GetValue<string>() ?? requestSubject,
             json["bodyHtml"]?.GetValue<string>() ?? "",
             json["reasoning"]?.GetValue<string>());
+    }
+
+    static readonly HashSet<string> StopWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "aber","alle","auch","bitte","dann","dass","dem","den","der","des","die","diese","dieser","eine","einen","einer","eines",
+        "für","gibt","haben","hallo","hat","ich","ihr","ihre","ist","kann","können","leider","mit","nach","nicht","noch","oder",
+        "schon","sehr","sich","sind","und","uns","vom","von","wenn","wie","wir","wird","zum","zur","guten","grüße","freundlichen",
+        "dank","danke","vielen","herr","frau","mail","e-mail","gesendet","betreff","the","and","from","sent"
+    };
+
+    static HashSet<string> Words(string? text) => Regex.Split((text ?? "").ToLowerInvariant(), @"[^\p{L}\p{N}\-]+")
+        .Where(w => w.Length >= 4 && !StopWords.Contains(w)).ToHashSet();
+
+    /// <summary>Sucht bereits bearbeitete Tickets mit ähnlichem Inhalt (Wortübereinstimmung in Titel, Beschreibung,
+    /// Notizen und versendeten Antworten) und bereitet sie für die KI auf.</summary>
+    static async Task<string> SimilarTicketsAsync(ApplicationDbContext db, string request, int? excludeId, int max = 8)
+    {
+        var words = Words(request);
+        if (words.Count == 0) return "";
+        var tickets = await db.Tickets.AsNoTracking()
+            .Where(t => t.Id != excludeId)
+            .OrderByDescending(t => t.Id).Take(3000)
+            .Select(t => new
+            {
+                t.Id, t.Title, t.Description, t.Category, t.Status,
+                Notes = t.Notes.Select(n => n.Text).ToList(),
+                Replies = t.Emails.Where(e => e.Direction == MailDirection.Ausgehend).OrderBy(e => e.Date).Select(e => e.BodyText).ToList()
+            }).ToListAsync();
+        static string Cut(string? x, int n) => string.IsNullOrEmpty(x) ? "" : x.Length > n ? x[..n] + "…" : x;
+        var ranked = tickets
+            .Select(t =>
+            {
+                var head = Words(t.Title + " " + t.Category);
+                var body = Words(t.Description + " " + string.Join(" ", t.Notes) + " " + string.Join(" ", t.Replies));
+                // Treffer im Titel zählen doppelt; Tickets mit Lösung (Antwort/erledigt) leicht bevorzugt
+                double score = words.Count(head.Contains) * 2 + words.Count(body.Contains);
+                if (t.Replies.Count > 0 || t.Status is TicketStatus.Erledigt or TicketStatus.Geschlossen) score *= 1.2;
+                return (t, score);
+            })
+            .Where(x => x.score >= 3)
+            .OrderByDescending(x => x.score).Take(max).ToList();
+        return string.Join("\n\n", ranked.Select(x =>
+            $"<ticket nummer=\"T-{x.t.Id:00000}\" titel=\"{x.t.Title}\" kategorie=\"{x.t.Category}\" status=\"{x.t.Status}\">\n" +
+            $"Anfrage: {Cut(x.t.Description, 1500)}\n" +
+            (x.t.Notes.Count > 0 ? $"Notizen: {Cut(string.Join(" | ", x.t.Notes), 800)}\n" : "") +
+            (x.t.Replies.Count > 0 ? $"Versendete Antwort(en): {Cut(string.Join("\n---\n", x.t.Replies), 2000)}\n" : "") +
+            "</ticket>"));
     }
 
     /// <summary>Bestimmt zu Vornamen die Anrede („Herr“/„Frau“); unklare Namen fehlen im Ergebnis.</summary>

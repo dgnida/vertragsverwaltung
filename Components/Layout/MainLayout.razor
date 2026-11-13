@@ -5,6 +5,8 @@
 @inject IDbContextFactory<ApplicationDbContext> DbFactory
 @inject NavigationManager Nav
 @inject NotificationService Toast
+@inject ThemeService Theme
+@inject IJSRuntime JS
 <RadzenComponents />
 
 <RadzenLayout>
@@ -95,7 +97,22 @@
         userId = (await AuthState).User.UserId();
         Events.NotificationCreated += OnNotification;
         Events.DataChanged += OnData;
+        Theme.ThemeChanged += OnTheme;
         await Load();
+    }
+
+    // Dunkelmodus als CSS-Klasse auf <html> (für einheitlich weiße Schrift in allen Feldern, s. site.css)
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await ApplyDarkClass();
+    }
+
+    void OnTheme() => InvokeAsync(ApplyDarkClass);
+
+    async Task ApplyDarkClass()
+    {
+        var dark = Theme.Theme?.Contains("dark", StringComparison.OrdinalIgnoreCase) == true;
+        try { await JS.InvokeVoidAsync("qhd.setDark", dark); } catch (JSDisconnectedException) { }
     }
 
     async Task Load()
@@ -160,5 +177,6 @@
     {
         Events.NotificationCreated -= OnNotification;
         Events.DataChanged -= OnData;
+        Theme.ThemeChanged -= OnTheme;
     }
 }

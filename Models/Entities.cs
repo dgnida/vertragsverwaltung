@@ -21,6 +21,20 @@ public class ApplicationUser : IdentityUser
     public string? SentImapHost { get; set; }
     public int? SentImapPort { get; set; }
     public string? SentFolder { get; set; }
+
+    // Persönliches Postfach überwachen (IMAP) -> Ticket-Vorschläge. Leere Felder = Werte des Versand-Kontos.
+    public bool ImapEnabled { get; set; }
+    public string? ImapHost { get; set; }
+    public int? ImapPort { get; set; }
+    public string? ImapUser { get; set; }
+    public string? ImapPasswordEnc { get; set; }
+    public string? ImapFolder { get; set; }
+    public DateTime? ImapSinceDate { get; set; }
+    public long? ImapLastUid { get; set; }
+    public long? ImapUidValidity { get; set; }
+    public DateTime? ImapLastPoll { get; set; }
+    public string? ImapLastError { get; set; }
+
     /// <summary>Persönliche Click-to-Call-Vorlage (leer = globale Vorlage).</summary>
     public string? ClickToCallTemplate { get; set; }
 

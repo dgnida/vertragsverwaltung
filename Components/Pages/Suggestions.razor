@@ -19,7 +19,7 @@
         <RadzenButton Icon="history" Text="Abrufprotokoll" Click="ShowLog" Variant="Variant.Outlined" ButtonStyle="ButtonStyle.Secondary" />
         <RadzenButton Icon="manage_search" Text="Erneut durchsuchen…" Disabled="polling" Click="Rescan" Variant="Variant.Outlined" ButtonStyle="ButtonStyle.Secondary"
                       title="Mails ab einem Datum erneut prüfen – holt übersprungene Mails nach" />
-        <RadzenButton Icon="sync" Text="Postfach jetzt abrufen" IsBusy="polling" Click="Poll" Variant="Variant.Outlined" />
+        <RadzenButton Icon="sync" Text="Postfächer jetzt abrufen" IsBusy="polling" Click="Poll" Variant="Variant.Outlined" />
     </RadzenStack>
 </RadzenStack>
 <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-2">Letzter Abruf: @(lastPoll?.ToString("g") ?? "—")</RadzenText>
@@ -165,8 +165,11 @@
         {
             var st = state[s.Id];
             var t = await TicketSvc.AttachSuggestionAsync(s, st.TicketId!.Value, st.CreateContact, (await AuthState).User.UserId());
-            Toast.Notify(NotificationSeverity.Success, $"An {t.Number} angehängt", s.EmailMessage?.Subject ?? s.CallLog?.CallerNumber);
             await Load();
+            StateHasChanged();
+            var open = await Dialog.Confirm($"{(s.CallLog != null && s.EmailMessage == null ? "Der Anruf" : "Die E-Mail")} wurde an {t.Number} „{t.Title}“ angehängt. Ticket jetzt öffnen?",
+                "Angehängt", new ConfirmOptions { OkButtonText = "Ticket öffnen", CancelButtonText = "Hier bleiben" });
+            if (open == true) Nav.NavigateTo($"tickets/{t.Id}");
         }
         catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "Fehler", ex.Message); }
     }
@@ -190,8 +193,10 @@
     async Task Load()
     {
         await using var db = await DbFactory.CreateDbContextAsync();
-        var st = await db.Settings.AsNoTracking().Select(x => new { x.ImapLastPoll, x.ImapLastError }).FirstOrDefaultAsync();
-        lastPoll = st?.ImapLastPoll; lastError = st?.ImapLastError;
+        var boxes = await Mail.GetMailboxesAsync();
+        lastPoll = boxes.Max(b => b.LastPoll);
+        var errs = boxes.Where(b => b.LastError != null).Select(b => boxes.Count > 1 ? $"{b.Label}: {b.LastError}" : b.LastError).ToList();
+        lastError = errs.Count == 0 ? null : string.Join(" | ", errs);
         items = await db.TicketSuggestions.Include(s => s.EmailMessage).ThenInclude(e => e!.Attachments).Include(s => s.CallLog)
             .Where(s => s.Status == SuggestionStatus.Offen).OrderByDescending(s => s.CreatedAt).ToListAsync();
         foreach (var i in items) if (!state.ContainsKey(i.Id)) state[i.Id] = new UiState { CreateCompany = !string.IsNullOrEmpty(i.NewCompanyName) };
@@ -333,7 +338,7 @@
                     </div>
                 }
                 <RadzenText TextStyle="TextStyle.Caption" class="rz-mt-2">
-                    Überwacht wird nur der in den Einstellungen eingetragene Ordner. Mails, die eine Postfach-Regel in einen anderen Ordner verschiebt, werden nicht gefunden.
+                    Überwacht wird je Postfach nur der eingetragene Ordner (gemeinsames Postfach: Einstellungen, persönliche Postfächer: Meine Einstellungen). Mails, die eine Postfach-Regel in einen anderen Ordner verschiebt, werden nicht gefunden.
                 </RadzenText>
             </RadzenStack>, new DialogOptions { Width = "800px" });
     }

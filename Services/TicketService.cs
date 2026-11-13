@@ -77,7 +77,13 @@ public class TicketService(IDbContextFactory<ApplicationDbContext> dbf, Settings
         if (s.EmailMessage != null) { s.EmailMessage.TicketId = t.Id; s.EmailMessage.CompanyId = t.CompanyId; }
         LinkCall(s, t.Id, t.CompanyId, contactId);
         if (s.CallLog != null)
-            db.TicketNotes.Add(new TicketNote { TicketId = t.Id, UserId = userId, Text = s.SourceText });
+        {
+            // Eingegebenen Titel mit übernehmen (sonst steht im Ticket nur „Eingehender Anruf von …“)
+            var title = sug.SuggestedTitle?.Trim();
+            var text = string.IsNullOrEmpty(title) ? s.SourceText : $"{title}\n{s.SourceText}";
+            s.SuggestedTitle = title;
+            db.TicketNotes.Add(new TicketNote { TicketId = t.Id, UserId = userId, Text = text });
+        }
         await LinkMergedAsync(db, s.Id, t.Id, t.CompanyId);
         if (!t.IsOpen || t.Status == TicketStatus.Wartend) { t.Status = TicketStatus.InBearbeitung; t.ClosedAt = null; }
         t.ContactId ??= contactId;

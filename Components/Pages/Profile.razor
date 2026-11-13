@@ -10,8 +10,16 @@
 
 <RadzenTabs>
     <Tabs>
-        <RadzenTabsItem Text="Versand-Konto (SMTP)">
-            <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-3">Ihr persönliches Konto für ausgehende E-Mails. Bleiben SMTP-Server oder Absender-Adresse leer, wird das globale Versand-Konto aus den Einstellungen verwendet.</RadzenText>
+        <RadzenTabsItem Text="E-Mail-Konto">
+            <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-3">Ihr persönliches E-Mail-Konto: Alle E-Mails, die Sie aus Quick HelpDesk senden, gehen mit dieser Adresse und Signatur hinaus. Ohne eingerichtetes Konto ist kein Versand möglich.</RadzenText>
+            @if (string.IsNullOrWhiteSpace(u.SmtpHost) && !string.IsNullOrWhiteSpace(legacy?.SmtpHost) && !string.IsNullOrWhiteSpace(legacy?.SenderAddress))
+            {
+                <RadzenAlert AlertStyle="AlertStyle.Info" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" class="rz-mb-3">
+                    Bisher wurde das frühere globale Versand-Konto (@legacy!.SenderAddress) verwendet.
+                    <RadzenButton Text="Server-Einstellungen übernehmen" Size="ButtonSize.Small" Variant="Variant.Text" Click="TakeLegacy" />
+                </RadzenAlert>
+            }
+            <RadzenText TextStyle="TextStyle.Subtitle1">Versand (SMTP)</RadzenText>
             <RadzenRow Gap="1rem">
                 <RadzenColumn Size="12" SizeMD="8"><RadzenFormField Text="SMTP-Server" Style="width:100%"><RadzenTextBox @bind-Value="u.SmtpHost" Placeholder="z. B. smtp.ionos.de" /></RadzenFormField></RadzenColumn>
                 <RadzenColumn Size="12" SizeMD="4"><RadzenFormField Text="Port (587 STARTTLS / 465 SSL)" Style="width:100%"><RadzenNumeric TValue="int?" @bind-Value="u.SmtpPort" Placeholder="587" /></RadzenFormField></RadzenColumn>
@@ -28,6 +36,35 @@
                 }
                 <RadzenColumn Size="12"><RadzenText TextStyle="TextStyle.Subtitle2">Signatur</RadzenText><RadzenHtmlEditor @bind-Value="u.Signature" Style="height:200px" /></RadzenColumn>
                 <RadzenColumn Size="12"><RadzenButton Text="Verbindung testen" Icon="wifi_tethering" Variant="Variant.Outlined" Click="TestSmtp" /></RadzenColumn>
+            </RadzenRow>
+
+            <RadzenText TextStyle="TextStyle.Subtitle1" class="rz-mt-5">Postfach überwachen (optional)</RadzenText>
+            <RadzenRow Gap="1rem">
+                <RadzenColumn Size="12">
+                    <RadzenSwitch @bind-Value="u.ImapEnabled" /> Eigenes Postfach überwachen und aus eingehenden E-Mails Ticket-Vorschläge erzeugen
+                    <RadzenText TextStyle="TextStyle.Caption">
+                        Schreibt ein Kunde dieselbe E-Mail an mehrere Mitarbeiter, entsteht nur ein Vorschlag: Mails, die bereits als Ticket, Ticket-Vorschlag
+                        oder E-Mail vorhanden sind, werden erkannt und übersprungen. Antworten auf bestehende Tickets werden direkt dem Ticket zugeordnet.
+                        Der Gelesen-Status im Postfach bleibt unverändert.
+                    </RadzenText>
+                </RadzenColumn>
+                @if (u.ImapEnabled)
+                {
+                    <RadzenColumn Size="12" SizeMD="8"><RadzenFormField Text="IMAP-Server (leer = Server für Gesendet)" Style="width:100%"><RadzenTextBox @bind-Value="u.ImapHost" Placeholder="@(u.SentImapHost ?? "z. B. imap.ionos.de")" /></RadzenFormField></RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="4"><RadzenFormField Text="Port" Style="width:100%"><RadzenNumeric TValue="int?" @bind-Value="u.ImapPort" Placeholder="993" /></RadzenFormField></RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="6"><RadzenFormField Text="Benutzer (leer = wie Versand)" Style="width:100%"><RadzenTextBox @bind-Value="u.ImapUser" /></RadzenFormField></RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="6"><RadzenFormField Text="@(u.ImapPasswordEnc != null ? "Passwort (gespeichert – leer lassen = unverändert)" : "Passwort (leer = wie Versand)")" Style="width:100%"><RadzenPassword @bind-Value="imapPw" /></RadzenFormField></RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="6"><RadzenFormField Text="Ordner" Style="width:100%"><RadzenTextBox @bind-Value="u.ImapFolder" Placeholder="INBOX" /></RadzenFormField></RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="6">
+                        <RadzenFormField Text="Mails verarbeiten ab (leer = ab erstem Abruf)" Style="width:100%">
+                            <RadzenDatePicker TValue="DateTime?" @bind-Value="u.ImapSinceDate" ShowTime="true" DateFormat="dd.MM.yyyy HH:mm" AllowClear="true" />
+                        </RadzenFormField>
+                    </RadzenColumn>
+                    <RadzenColumn Size="12">
+                        <RadzenText TextStyle="TextStyle.Caption">Letzter Abruf: @(u.ImapLastPoll?.ToString("g") ?? "—") @(u.ImapLastError != null ? " · Fehler: " + u.ImapLastError : "")</RadzenText>
+                        <RadzenButton Text="Verbindung testen" Icon="wifi_tethering" Variant="Variant.Outlined" Click="TestImap" />
+                    </RadzenColumn>
+                }
             </RadzenRow>
         </RadzenTabsItem>
         <RadzenTabsItem Text="Telefonie (NFON)">
@@ -48,8 +85,9 @@
 @code {
     [CascadingParameter] Task<AuthenticationState> AuthState { get; set; }
     ApplicationUser? u;
-    string? smtpPw, globalTemplate;
+    string? smtpPw, imapPw, globalTemplate;
     bool saveSent = true;
+    AppSettings? legacy;
 
     protected override async Task OnInitializedAsync()
     {
@@ -57,7 +95,8 @@
         await using var db = await DbFactory.CreateDbContextAsync();
         u = await db.Users.AsNoTracking().FirstOrDefaultAsync(x => x.Id == uid);
         saveSent = u?.SaveSentCopy ?? true;
-        globalTemplate = (await SettingsSvc.GetAsync()).ClickToCallTemplate;
+        legacy = await SettingsSvc.GetAsync();
+        globalTemplate = legacy.ClickToCallTemplate;
     }
 
     async Task Save()
@@ -69,12 +108,36 @@
         cur.SenderAddress = Trim(u.SenderAddress); cur.SenderName = Trim(u.SenderName); cur.Signature = u.Signature;
         cur.SaveSentCopy = saveSent; cur.SentImapHost = Trim(u.SentImapHost); cur.SentImapPort = u.SentImapPort; cur.SentFolder = Trim(u.SentFolder);
         cur.PhoneExtension = Trim(u.PhoneExtension); cur.ClickToCallTemplate = Trim(u.ClickToCallTemplate);
+        cur.ImapEnabled = u.ImapEnabled; cur.ImapHost = Trim(u.ImapHost); cur.ImapPort = u.ImapPort; cur.ImapUser = Trim(u.ImapUser);
+        cur.ImapFolder = Trim(u.ImapFolder);
+        if (!string.IsNullOrEmpty(imapPw)) cur.ImapPasswordEnc = u.ImapPasswordEnc = SettingsSvc.Protect(imapPw);
+        if (cur.ImapSinceDate != u.ImapSinceDate) { cur.ImapSinceDate = u.ImapSinceDate; cur.ImapLastUid = null; }
         await db.SaveChangesAsync();
-        smtpPw = null;
+        smtpPw = imapPw = null;
         Toast.Notify(NotificationSeverity.Success, "Einstellungen gespeichert");
     }
 
     static string? Trim(string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
+
+    /// <summary>Server-Einstellungen des früheren globalen Versand-Kontos übernehmen (Passwort muss neu eingegeben werden).</summary>
+    void TakeLegacy()
+    {
+        u!.SmtpHost = legacy!.SmtpHost; u.SmtpPort = legacy.SmtpPort; u.SentImapHost ??= legacy.SentImapHost; u.SentImapPort ??= legacy.SentImapPort;
+        u.SenderAddress ??= legacy.SenderAddress;
+        if (string.IsNullOrWhiteSpace(u.Signature)) u.Signature = legacy.Signature;
+        Toast.Notify(NotificationSeverity.Info, "Übernommen", "Absender-Adresse und Passwort prüfen bzw. eingeben, dann speichern.");
+    }
+
+    async Task TestImap()
+    {
+        var host = MailService.UserImapHost(u!); var login = MailService.UserImapLogin(u!);
+        if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(login))
+        { Toast.Notify(NotificationSeverity.Warning, "IMAP-Server und Benutzer angeben"); return; }
+        var s = new AppSettings { ImapHost = host, ImapPort = u!.ImapPort ?? 993, ImapUser = login };
+        var pw = !string.IsNullOrEmpty(imapPw) ? imapPw : SettingsSvc.Unprotect(u.ImapPasswordEnc) ?? (string.IsNullOrEmpty(smtpPw) ? SettingsSvc.Unprotect(u.SmtpPasswordEnc) : smtpPw);
+        try { await Mail.TestImapAsync(s, pw); Toast.Notify(NotificationSeverity.Success, "IMAP OK"); }
+        catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "IMAP-Fehler", ex.Message, 10000); }
+    }
 
     async Task TestSmtp()
     {

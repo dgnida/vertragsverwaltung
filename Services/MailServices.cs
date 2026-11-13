@@ -42,7 +42,7 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
     {
         var s = await settings.GetForUserAsync(userId);
         if (string.IsNullOrEmpty(s.SmtpHost) || string.IsNullOrEmpty(s.SenderAddress))
-            throw new InvalidOperationException("Kein Versandkonto konfiguriert (Einstellungen).");
+            throw new InvalidOperationException("Kein persönliches E-Mail-Konto hinterlegt (Meine Einstellungen → E-Mail-Konto).");
 
         await using var db = await dbf.CreateDbContextAsync();
         var msg = new MimeMessage();
@@ -65,6 +65,7 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
             }
         }
 
+        d.BodyHtml = StripLightTextColors(d.BodyHtml);
         var builder = new BodyBuilder { HtmlBody = d.BodyHtml, TextBody = HtmlToText(d.BodyHtml) };
         foreach (var a in d.Attachments) builder.Attachments.Add(a.FileName, a.Data, ContentType.Parse(a.ContentType));
         msg.Body = builder.ToMessageBody();
@@ -153,39 +154,108 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
         await imap.DisconnectAsync(true);
     }
 
-    /// <summary>Holt ungelesene Mails aus dem Ã¼berwachten Postfach.</summary>
+    /// <summary>Alle zu überwachenden Postfächer: das gemeinsame aus den Einstellungen und die persönlichen der Benutzer.</summary>
+    public async Task<List<MailboxConfig>> GetMailboxesAsync()
+    {
+        var list = new List<MailboxConfig>();
+        var s = await settings.GetAsync();
+        if (s.ImapEnabled && !string.IsNullOrEmpty(s.ImapHost) && !string.IsNullOrEmpty(s.ImapUser))
+            list.Add(new MailboxConfig
+            {
+                Label = $"Gemeinsames Postfach {s.ImapUser}", Host = s.ImapHost!, Port = s.ImapPort, User = s.ImapUser!.Trim(),
+                Password = settings.Unprotect(s.ImapPasswordEnc), Folder = s.ImapFolder, SinceDate = s.ImapSinceDate,
+                LastUid = s.ImapLastUid, UidValidity = s.ImapUidValidity, LastPoll = s.ImapLastPoll, LastError = s.ImapLastError
+            });
+        await using var db = await dbf.CreateDbContextAsync();
+        foreach (var u in await db.Users.AsNoTracking().Where(u => u.ImapEnabled).ToListAsync())
+        {
+            var host = UserImapHost(u);
+            var login = UserImapLogin(u);
+            if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(login)) continue;
+            list.Add(new MailboxConfig
+            {
+                Label = $"Postfach {u.Name} ({login})", OwnerUserId = u.Id, Host = host!, Port = u.ImapPort ?? 993, User = login!,
+                Password = settings.Unprotect(u.ImapPasswordEnc ?? u.SmtpPasswordEnc), Folder = u.ImapFolder, SinceDate = u.ImapSinceDate,
+                LastUid = u.ImapLastUid, UidValidity = u.ImapUidValidity, LastPoll = u.ImapLastPoll, LastError = u.ImapLastError
+            });
+        }
+        return list;
+    }
+
+    /// <summary>IMAP-Server des persönlichen Postfachs (leer = Server für „Gesendet“).</summary>
+    public static string? UserImapHost(ApplicationUser u) => (string.IsNullOrWhiteSpace(u.ImapHost) ? u.SentImapHost : u.ImapHost)?.Trim();
+    /// <summary>IMAP-Benutzer des persönlichen Postfachs (leer = SMTP-Benutzer bzw. Absender-Adresse).</summary>
+    public static string? UserImapLogin(ApplicationUser u) =>
+        (!string.IsNullOrWhiteSpace(u.ImapUser) ? u.ImapUser : !string.IsNullOrWhiteSpace(u.SmtpUser) ? u.SmtpUser : u.SenderAddress)?.Trim();
+
+    async Task SaveMailboxStateAsync(MailboxConfig m)
+    {
+        if (m.OwnerUserId == null)
+        {
+            await settings.SavePollStateAsync(new AppSettings
+            {
+                ImapLastPoll = m.LastPoll, ImapLastError = m.LastError, ImapLastUid = m.LastUid, ImapUidValidity = m.UidValidity, ImapSinceDate = m.SinceDate
+            });
+            return;
+        }
+        await using var db = await dbf.CreateDbContextAsync();
+        await db.Users.Where(x => x.Id == m.OwnerUserId).ExecuteUpdateAsync(u => u
+            .SetProperty(x => x.ImapLastPoll, m.LastPoll)
+            .SetProperty(x => x.ImapLastError, m.LastError)
+            .SetProperty(x => x.ImapLastUid, m.LastUid)
+            .SetProperty(x => x.ImapUidValidity, m.UidValidity)
+            .SetProperty(x => x.ImapSinceDate, m.SinceDate));
+    }
+
+    /// <summary>Ruft alle überwachten Postfächer ab (gemeinsames und persönliche).</summary>
     /// <param name="rescanFrom">Erneut durchsuchen: ignoriert den UID-Merker und prüft alle Mails ab diesem Datum (vorhandene werden per Message-ID erkannt).</param>
     public async Task<PollResult> PollAsync(CancellationToken ct = default, DateTime? rescanFrom = null)
     {
-        var s = await settings.GetAsync();
-        if (!s.ImapEnabled || string.IsNullOrEmpty(s.ImapHost) || string.IsNullOrEmpty(s.ImapUser))
-            return LastResult = new(0, new() { "Postfach-Überwachung ist in den Einstellungen nicht aktiviert oder unvollständig." }, null);
+        var boxes = await GetMailboxesAsync();
+        if (boxes.Count == 0)
+            return LastResult = new(0, new() { "Kein Postfach wird überwacht (Einstellungen → Gemeinsames Postfach bzw. Meine Einstellungen → E-Mail-Konto)." }, null);
+        int count = 0;
+        var lines = new List<string>();
+        var errors = new List<string>();
+        foreach (var box in boxes)
+        {
+            var r = await PollMailboxAsync(box, ct, rescanFrom);
+            count += r.Count;
+            if (boxes.Count > 1) lines.Add($"— {box.Label} —");
+            lines.AddRange(r.Lines);
+            if (r.Error != null) errors.Add(boxes.Count > 1 ? $"{box.Label}: {r.Error}" : r.Error);
+        }
+        return LastResult = new PollResult(count, lines, errors.Count == 0 ? null : string.Join(" | ", errors));
+    }
+
+    async Task<PollResult> PollMailboxAsync(MailboxConfig s, CancellationToken ct, DateTime? rescanFrom)
+    {
         int count = 0;
         report = new();
         try
         {
             using var imap = new ImapClient();
-            await imap.ConnectAsync(s.ImapHost, s.ImapPort, SecureSocketOptions.Auto, ct);
+            await imap.ConnectAsync(s.Host, s.Port, SecureSocketOptions.Auto, ct);
             imap.AuthenticationMechanisms.Remove("NTLM"); imap.AuthenticationMechanisms.Remove("GSSAPI");
-            await imap.AuthenticateAsync(s.ImapUser?.Trim(), settings.Unprotect(s.ImapPasswordEnc) ?? "", ct);
-            var folder = string.IsNullOrEmpty(s.ImapFolder) || s.ImapFolder == "INBOX" ? imap.Inbox : await imap.GetFolderAsync(s.ImapFolder, ct);
-            // Nur lesend öffnen: der Gelesen-Status im Postfach bleibt unverändert (gemeinsam genutzte Postfächer).
+            await imap.AuthenticateAsync(s.User, s.Password ?? "", ct);
+            var folder = string.IsNullOrEmpty(s.Folder) || s.Folder == "INBOX" ? imap.Inbox : await imap.GetFolderAsync(s.Folder, ct);
+            // Nur lesend öffnen: der Gelesen-Status im Postfach bleibt unverändert.
             await folder.OpenAsync(FolderAccess.ReadOnly, ct);
 
             // Startdatum: ohne Angabe gilt "ab erstem Abruf" – alte Mails werden nicht zu Vorschlägen.
-            s.ImapSinceDate ??= DateTime.Now;
+            s.SinceDate ??= DateTime.Now;
             // UIDVALIDITY geändert (Ordner neu aufgebaut) -> UID-Merker verwerfen; Duplikate verhindert die Message-ID-Prüfung.
-            if (s.ImapUidValidity != folder.UidValidity) { s.ImapUidValidity = folder.UidValidity; s.ImapLastUid = null; }
+            if (s.UidValidity != folder.UidValidity) { s.UidValidity = folder.UidValidity; s.LastUid = null; }
 
-            var from = rescanFrom ?? s.ImapSinceDate.Value;
+            var from = rescanFrom ?? s.SinceDate.Value;
             SearchQuery query = SearchQuery.DeliveredAfter(from.Date.AddDays(-1));
-            if (rescanFrom == null && s.ImapLastUid is long last)
+            if (rescanFrom == null && s.LastUid is long last)
                 query = query.And(SearchQuery.Uids(new UniqueIdRange(new UniqueId((uint)last + 1), UniqueId.MaxValue)));
 
-            var uids = (await folder.SearchAsync(query, ct)).Where(u => rescanFrom != null || !(s.ImapLastUid is long l && u.Id <= l)).OrderBy(u => u.Id).ToList();
+            var uids = (await folder.SearchAsync(query, ct)).Where(u => rescanFrom != null || !(s.LastUid is long l && u.Id <= l)).OrderBy(u => u.Id).ToList();
             report.Add(rescanFrom != null
                 ? $"Ordner „{folder.FullName}“: {folder.Count} Mail(s) insgesamt, {uids.Count} seit {from:d} werden erneut geprüft."
-                : $"Ordner „{folder.FullName}“: {folder.Count} Mail(s) insgesamt, {uids.Count} neue seit dem letzten Abruf (Startdatum {s.ImapSinceDate:g}).");
+                : $"Ordner „{folder.FullName}“: {folder.Count} Mail(s) insgesamt, {uids.Count} neue seit dem letzten Abruf (Startdatum {s.SinceDate:g}).");
             string? mailError = null;
             foreach (var uid in uids)
             {
@@ -194,7 +264,7 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
                 {
                     try
                     {
-                        if (await ProcessIncomingAsync(m, null) != null) count++;
+                        if (await ProcessIncomingAsync(m, null, ownerUserId: s.OwnerUserId) != null) count++;
                     }
                     catch (Exception ex)
                     {
@@ -206,22 +276,22 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
                     }
                 }
                 else report.Add($"{m.From.Mailboxes.FirstOrDefault()?.Address} – „{m.Subject}“: übersprungen – Datum {m.Date.LocalDateTime:g} liegt vor dem Startdatum {from:g}");
-                if (s.ImapLastUid is not long prev || uid.Id > prev) s.ImapLastUid = uid.Id;
+                if (s.LastUid is not long prev || uid.Id > prev) s.LastUid = uid.Id;
             }
             await imap.DisconnectAsync(true, ct);
-            s.ImapLastError = mailError;
+            s.LastError = mailError;
         }
         catch (Exception ex)
         {
-            log.LogError(ex, "IMAP-Abruf fehlgeschlagen");
-            s.ImapLastError = ex.GetBaseException().Message;
-            Report("FEHLER beim Abruf: " + s.ImapLastError);
+            log.LogError(ex, "IMAP-Abruf {Box} fehlgeschlagen", s.Label);
+            s.LastError = ex.GetBaseException().Message;
+            Report("FEHLER beim Abruf: " + s.LastError);
         }
-        s.ImapLastPoll = DateTime.Now;
-        await settings.SavePollStateAsync(s);
-        var result = new PollResult(count, report, s.ImapLastError);
+        s.LastPoll = DateTime.Now;
+        await SaveMailboxStateAsync(s);
+        var result = new PollResult(count, report, s.LastError);
         report = null;
-        return LastResult = result;
+        return result;
     }
 
     /// <summary>Import einer .eml-Datei (z.B. per Drag &amp; Drop auf eine Firma oder ein Ticket).</summary>
@@ -231,13 +301,32 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
         return await ProcessIncomingAsync(m, companyId, ticketId, createSuggestion: false);
     }
 
-    public async Task<EmailMessage?> ProcessIncomingAsync(MimeMessage m, int? forcedCompanyId, int? forcedTicketId = null, bool createSuggestion = true)
+    // Dieselbe Mail kann in mehreren Postfächern liegen (Kunde schreibt an mehrere Mitarbeiter) –
+    // Verarbeitung serialisieren, damit die Duplikatprüfung zuverlässig greift.
+    static readonly SemaphoreSlim processLock = new(1, 1);
+
+    /// <param name="ownerUserId">Inhaber des persönlichen Postfachs, aus dem die Mail stammt (wird benachrichtigt, wenn die Firma keinen vorrangigen Mitarbeiter hat).</param>
+    public async Task<EmailMessage?> ProcessIncomingAsync(MimeMessage m, int? forcedCompanyId, int? forcedTicketId = null, bool createSuggestion = true, string? ownerUserId = null)
+    {
+        await processLock.WaitAsync();
+        try { return await ProcessIncomingCoreAsync(m, forcedCompanyId, forcedTicketId, createSuggestion, ownerUserId); }
+        finally { processLock.Release(); }
+    }
+
+    async Task<EmailMessage?> ProcessIncomingCoreAsync(MimeMessage m, int? forcedCompanyId, int? forcedTicketId, bool createSuggestion, string? ownerUserId)
     {
         await using var db = await dbf.CreateDbContextAsync();
         string who = $"{m.From.Mailboxes.FirstOrDefault()?.Address} – „{m.Subject}“";
-        if (!string.IsNullOrEmpty(m.MessageId))
+        // Duplikatprüfung (gleiche Mail an mehrere Mitarbeiter bzw. Postfächer): per Message-ID,
+        // fehlt diese, über Absender + Betreff + Datum.
         {
-            var existing = await db.Emails.Where(x => x.MessageId == m.MessageId).Select(x => new { x.Id, x.TicketId, x.CompanyId }).FirstOrDefaultAsync();
+            var fromAddr = m.From.Mailboxes.FirstOrDefault()?.Address ?? "";
+            DateTime? date = m.Date == DateTimeOffset.MinValue ? null : m.Date.LocalDateTime;
+            var existing = !string.IsNullOrEmpty(m.MessageId)
+                ? await db.Emails.Where(x => x.MessageId == m.MessageId).Select(x => new { x.Id, x.TicketId, x.CompanyId }).FirstOrDefaultAsync()
+                : date == null ? null
+                : await db.Emails.Where(x => x.Direction == MailDirection.Eingehend && x.From == fromAddr && x.Subject == m.Subject && x.Date == date)
+                    .Select(x => new { x.Id, x.TicketId, x.CompanyId }).FirstOrDefaultAsync();
             if (existing != null)
             {
                 if (report != null)
@@ -335,6 +424,7 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
             }
             string? notifyUser = null;
             if (match.Company != null) notifyUser = (await db.Companies.FindAsync(match.Company.Id))?.PrimarySupportUserId;
+            notifyUser ??= ownerUserId; // aus persönlichem Postfach: Inhaber benachrichtigen
             sug.NotifyUserId = notifyUser;
             db.TicketSuggestions.Add(sug);
             await db.SaveChangesAsync();
@@ -390,8 +480,50 @@ public partial class MailService(IDbContextFactory<ApplicationDbContext> dbf, Se
         return Regex.Replace(t, @"\n{3,}", "\n\n").Trim();
     }
 
+    /// <summary>Entfernt helle Schriftfarben (weiß, mintgrün …), die beim Kopieren/Einfügen im Dunkelmodus in den Text geraten –
+    /// beim Empfänger (heller Hintergrund) wäre dieser Text sonst kaum lesbar. Dunkle Farben (z. B. rote Hinweise) bleiben erhalten.</summary>
+    public static string StripLightTextColors(string? html)
+    {
+        if (string.IsNullOrEmpty(html)) return html ?? "";
+        html = Regex.Replace(html, @"(?<![\w-])color\s*:\s*([^;""']+);?", m => IsLightColor(m.Groups[1].Value) ? "" : m.Value, RegexOptions.IgnoreCase);
+        html = Regex.Replace(html, @"\scolor\s*=\s*[""']?([^""'\s>]+)[""']?", m => IsLightColor(m.Groups[1].Value) ? "" : m.Value, RegexOptions.IgnoreCase);
+        return Regex.Replace(html, @"\sstyle\s*=\s*""\s*""", "", RegexOptions.IgnoreCase);
+    }
+
+    static bool IsLightColor(string value)
+    {
+        var v = value.Trim().ToLowerInvariant().Replace("!important", "").Trim();
+        double r, g, b;
+        var rgb = Regex.Match(v, @"^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)");
+        if (rgb.Success) { r = double.Parse(rgb.Groups[1].Value); g = double.Parse(rgb.Groups[2].Value); b = double.Parse(rgb.Groups[3].Value); }
+        else if (Regex.IsMatch(v, "^#[0-9a-f]{3}$")) { r = Convert.ToInt32(new string(v[1], 2), 16); g = Convert.ToInt32(new string(v[2], 2), 16); b = Convert.ToInt32(new string(v[3], 2), 16); }
+        else if (Regex.IsMatch(v, "^#[0-9a-f]{6}")) { r = Convert.ToInt32(v[1..3], 16); g = Convert.ToInt32(v[3..5], 16); b = Convert.ToInt32(v[5..7], 16); }
+        else if (v.StartsWith("var(")) return true; // Theme-Variablen sind beim Empfänger ohnehin unbekannt
+        else return v is "white" or "whitesmoke" or "snow" or "ivory" or "mintcream" or "honeydew" or "azure" or "aquamarine" or "lightgreen" or "palegreen" or "lightcyan" or "aliceblue" or "ghostwhite";
+        var lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+        return lum > 0.7;
+    }
+
     [GeneratedRegex(@"\[T-(\d+)\]")]
     private static partial Regex TagRegex();
+}
+
+/// <summary>Ein überwachtes Postfach (gemeinsam oder persönlich) inkl. Abrufstatus.</summary>
+public class MailboxConfig
+{
+    public string Label { get; set; } = "";
+    /// <summary>null = gemeinsames Postfach aus den Einstellungen.</summary>
+    public string? OwnerUserId { get; set; }
+    public string Host { get; set; } = "";
+    public int Port { get; set; } = 993;
+    public string User { get; set; } = "";
+    public string? Password { get; set; }
+    public string? Folder { get; set; }
+    public DateTime? SinceDate { get; set; }
+    public long? LastUid { get; set; }
+    public long? UidValidity { get; set; }
+    public DateTime? LastPoll { get; set; }
+    public string? LastError { get; set; }
 }
 
 public class MailPollingService(IServiceProvider sp, ILogger<MailPollingService> log) : BackgroundService

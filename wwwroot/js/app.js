@@ -49,3 +49,15 @@ window.qhd = {
     open: function (url) { window.location.href = url; },
     scrollBottom: function (el) { if (el) el.scrollTop = el.scrollHeight; }
 };
+
+// Dunkelmodus: Klasse qhd-dark auf <html>, abgeleitet vom geladenen Radzen-Theme (…-dark…css).
+window.qhd.setDark = function (dark) { document.documentElement.classList.toggle('qhd-dark', !!dark); };
+(function () {
+    const detect = () => {
+        const dark = Array.from(document.querySelectorAll('link[rel="stylesheet"]'))
+            .some(l => /\/css\/[^\/?]*dark[^\/?]*\.css/i.test(l.href || ''));
+        window.qhd.setDark(dark);
+    };
+    detect();
+    new MutationObserver(detect).observe(document.head, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
+})();
