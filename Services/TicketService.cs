@@ -47,6 +47,7 @@ public class TicketService(IDbContextFactory<ApplicationDbContext> dbf, Settings
             if (s.Status == SuggestionStatus.Angenommen) s.Status = SuggestionStatus.Abgelehnt;
         }
         db.TicketNotes.RemoveRange(db.TicketNotes.Where(n => n.TicketId == ticketId));
+        db.TicketFiles.RemoveRange(db.TicketFiles.Where(f => f.TicketId == ticketId));
         db.Tickets.Remove(t);
         await db.SaveChangesAsync();
         events.RaiseData();

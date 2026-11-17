@@ -120,6 +120,14 @@ public static class SchemaUpgrade
         CREATE INDEX IF NOT EXISTS "IX_SuggestionRules_TargetCompanyId" ON "SuggestionRules" ("TargetCompanyId");
         """,
         """
+        CREATE TABLE IF NOT EXISTS "TicketFiles" (
+            "Id" INTEGER NOT NULL CONSTRAINT "PK_TicketFiles" PRIMARY KEY AUTOINCREMENT,
+            "TicketId" INTEGER NOT NULL, "FileName" TEXT NOT NULL, "ContentType" TEXT NOT NULL, "Data" BLOB NOT NULL,
+            "Size" INTEGER NOT NULL, "UserId" TEXT NULL, "CreatedAt" TEXT NOT NULL,
+            CONSTRAINT "FK_TicketFiles_Tickets_TicketId" FOREIGN KEY ("TicketId") REFERENCES "Tickets" ("Id") ON DELETE CASCADE);
+        CREATE INDEX IF NOT EXISTS "IX_TicketFiles_TicketId" ON "TicketFiles" ("TicketId");
+        """,
+        """
         CREATE TABLE IF NOT EXISTS "UserGridSettings" (
             "Id" INTEGER NOT NULL CONSTRAINT "PK_UserGridSettings" PRIMARY KEY AUTOINCREMENT,
             "UserId" TEXT NOT NULL, "GridKey" TEXT NOT NULL, "Json" TEXT NOT NULL, "UpdatedAt" TEXT NOT NULL);

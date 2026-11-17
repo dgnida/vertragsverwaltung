@@ -1,0 +1,34 @@
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject DialogService Dialog
+
+@* Nur-Lese-Ansicht eines Ansprechpartners (z. B. aus einem Ticket heraus). *@
+@if (c == null) { <RadzenProgressBarCircular ShowValue="false" Mode="ProgressBarMode.Indeterminate" /> return; }
+<RadzenStack Gap="1rem">
+    <table class="qhd-info-table">
+        <tr><th>Firma</th><td>@c.Company?.Name @(isDefault ? "(Standard-Ansprechpartner)" : "")</td></tr>
+        <tr><th>Anrede</th><td>@c.Salutation</td></tr>
+        <tr><th>Vorname</th><td>@c.FirstName</td></tr>
+        <tr><th>Nachname</th><td>@c.LastName</td></tr>
+        <tr><th>Position</th><td>@c.Position</td></tr>
+        <tr><th>E-Mail</th><td>@if (!string.IsNullOrEmpty(c.Email)) { <RadzenLink Path="@($"mailto:{c.Email}")" Text="@c.Email" /> }</td></tr>
+        <tr><th>Telefon</th><td><PhoneLink Number="@c.Phone" /></td></tr>
+        <tr><th>Mobil</th><td><PhoneLink Number="@c.Mobile" /></td></tr>
+        <tr><th>Username</th><td>@c.Username</td></tr>
+    </table>
+    <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End">
+        <RadzenButton Text="Schließen" Click="@(() => Dialog.Close(null))" />
+    </RadzenStack>
+</RadzenStack>
+
+@code {
+    [Parameter] public int ContactId { get; set; }
+    Contact? c;
+    bool isDefault;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        c = await db.Contacts.Include(x => x.Company).AsNoTracking().FirstOrDefaultAsync(x => x.Id == ContactId);
+        isDefault = c?.Company?.DefaultContactId == c?.Id;
+    }
+}

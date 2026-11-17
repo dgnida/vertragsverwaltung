@@ -1,0 +1,62 @@
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject DialogService Dialog
+@inject NotificationService Toast
+
+@* Empfänger für eine Weiterleitung wählen (beliebiger Ansprechpartner oder freie Adresse) und Ziel-Ticket festlegen. *@
+<RadzenStack Gap="1rem">
+    <RadzenFormField Text="Ansprechpartner (alle Firmen)" Style="width:100%">
+        <RadzenDropDown TValue="int?" Data="contacts" TextProperty="Display" ValueProperty="Id" @bind-Value="contactId"
+                        AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" FilterOperator="StringFilterOperator.Contains"
+                        AllowClear="true" Change="@(() => { if (contactId != null) address = null; })" />
+    </RadzenFormField>
+    <RadzenFormField Text="… oder E-Mail-Adresse eingeben" Style="width:100%">
+        <RadzenTextBox @bind-Value="address" Change="@(_ => { if (!string.IsNullOrWhiteSpace(address)) contactId = null; })" />
+    </RadzenFormField>
+    <RadzenRadioButtonList @bind-Value="newTicket" TValue="bool" Orientation="Orientation.Vertical">
+        <Items>
+            <RadzenRadioButtonListItem Text="Gesendete E-Mail im aktuellen Ticket belassen" Value="false" />
+            <RadzenRadioButtonListItem Text="Neues Ticket für den Empfänger anlegen" Value="true" />
+        </Items>
+    </RadzenRadioButtonList>
+    @if (newTicket && contactId == null)
+    {
+        <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0">Bei einer freien Adresse wird das neue Ticket ohne Firma angelegt.</RadzenText>
+    }
+    <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="0.5rem">
+        <RadzenButton Text="Abbrechen" ButtonStyle="ButtonStyle.Light" Click="@(() => Dialog.Close(null))" />
+        <RadzenButton Icon="forward" Text="Weiter" Click="Ok" />
+    </RadzenStack>
+</RadzenStack>
+
+@code {
+    public record Item(int Id, string Display, string Email, int CompanyId);
+    public record Result(string To, Contact? Contact, bool NewTicket);
+
+    List<Item> contacts = new();
+    int? contactId;
+    string? address;
+    bool newTicket;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        contacts = (await db.Contacts.Include(c => c.Company).Where(c => c.Email != null && c.Email != "").AsNoTracking().ToListAsync())
+            .OrderBy(c => c.LastName).ThenBy(c => c.FirstName)
+            .Select(c => new Item(c.Id, $"{c.FullName} ({c.Company?.Name}) – {c.Email}", c.Email!, c.CompanyId)).ToList();
+    }
+
+    async Task Ok()
+    {
+        Contact? contact = null;
+        string to;
+        if (contactId != null)
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            contact = await db.Contacts.AsNoTracking().FirstAsync(c => c.Id == contactId);
+            to = contact.Email!;
+        }
+        else if (!string.IsNullOrWhiteSpace(address) && address.Contains('@')) to = address.Trim();
+        else { Toast.Notify(NotificationSeverity.Warning, "Empfänger fehlt", "Bitte Ansprechpartner wählen oder E-Mail-Adresse eingeben."); return; }
+        Dialog.Close(new Result(to, contact, newTicket));
+    }
+}

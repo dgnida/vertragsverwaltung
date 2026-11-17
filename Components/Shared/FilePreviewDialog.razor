@@ -1,0 +1,55 @@
+@inject DialogService Dialog
+
+@* Vorschau eines Anhangs bzw. einer Ticket-Datei (Bild, PDF, Text). Mehrere Bilder: Blättern mit Pfeilen. *@
+<RadzenStack Gap="0.75rem" Style="height:100%">
+    <div class="qhd-preview">
+        @if (Current.IsImage)
+        {
+            <img src="@Current.InlineUrl" alt="@Current.FileName" />
+        }
+        else
+        {
+            <iframe src="@Current.InlineUrl" title="@Current.FileName"></iframe>
+        }
+    </div>
+    <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" Wrap="FlexWrap.Wrap">
+        <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem">
+            @if (Files.Count > 1)
+            {
+                <RadzenButton Icon="chevron_left" Size="ButtonSize.Small" Variant="Variant.Outlined" Disabled="@(index <= 0)" Click="@(() => index--)" />
+                <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0">@(index + 1) / @Files.Count</RadzenText>
+                <RadzenButton Icon="chevron_right" Size="ButtonSize.Small" Variant="Variant.Outlined" Disabled="@(index >= Files.Count - 1)" Click="@(() => index++)" />
+            }
+            <RadzenText TextStyle="TextStyle.Body2" class="rz-mb-0"><b>@Current.FileName</b></RadzenText>
+        </RadzenStack>
+        <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
+            <RadzenLink Path="@Current.DownloadUrl" Target="_blank" Text="Herunterladen" Icon="download" />
+            <RadzenButton Text="Schließen" ButtonStyle="ButtonStyle.Light" Click="@(() => Dialog.Close(null))" />
+        </RadzenStack>
+    </RadzenStack>
+</RadzenStack>
+
+@code {
+    [Parameter] public List<PreviewFile> Files { get; set; } = new();
+    [Parameter] public int StartIndex { get; set; }
+    int index;
+    PreviewFile Current => Files[Math.Clamp(index, 0, Files.Count - 1)];
+
+    protected override void OnInitialized() => index = StartIndex;
+
+    public record PreviewFile(string FileName, string ContentType, string DownloadUrl)
+    {
+        public string InlineUrl => DownloadUrl + "?inline=true";
+        public bool IsImage => IsImageType(ContentType, FileName);
+    }
+
+    static readonly string[] ImageExt = { ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg" };
+    public static bool IsImageType(string? contentType, string fileName) =>
+        (contentType ?? "").StartsWith("image/", StringComparison.OrdinalIgnoreCase) || ImageExt.Any(e => fileName.EndsWith(e, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Im Browser direkt darstellbar (Bild, PDF, Text).</summary>
+    public static bool CanPreview(string? contentType, string fileName) =>
+        IsImageType(contentType, fileName)
+        || (contentType ?? "").Equals("application/pdf", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase)
+        || (contentType ?? "").StartsWith("text/plain", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) || fileName.EndsWith(".log", StringComparison.OrdinalIgnoreCase);
+}

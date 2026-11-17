@@ -34,7 +34,9 @@
             </RadzenAlert>
         }
 
-        <RadzenHtmlEditor @bind-Value="draft.BodyHtml" Style="height:360px" UploadUrl="" />
+        <div class="qhd-composer-editor" style="@EditorFontVars">
+            <RadzenHtmlEditor @bind-Value="draft.BodyHtml" Style="height:360px" UploadUrl="" />
+        </div>
 
         <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" Wrap="FlexWrap.Wrap" AlignItems="AlignItems.Center">
             <RadzenIcon Icon="attach_file" />
@@ -82,6 +84,7 @@
         articles = await db.KnowledgeArticles.OrderBy(a => a.Category).ThenBy(a => a.Title).ToListAsync();
         aiAvailable = await Ai.IsConfiguredAsync();
         signature = (await Settings.GetForUserAsync((await AuthState).User.UserId())).Signature;
+        (fontFamily, fontSize) = SignatureFont(signature);
         if (!string.IsNullOrEmpty(signature))
         {
             if (string.IsNullOrEmpty(draft.BodyHtml)) draft.BodyHtml = "<p><br></p>" + signature;
@@ -94,6 +97,43 @@
                     : "<p><br></p>" + signature + draft.BodyHtml;
             }
         }
+    }
+
+    // Schriftart der Signatur gilt für die ganze E-Mail (Editor-Anzeige und versendetes HTML)
+    string? fontFamily, fontSize;
+    const string FontWrapperMarker = "data-qhd-font";
+
+    string? EditorFontVars => fontFamily == null && fontSize == null ? null
+        : $"{(fontFamily != null ? $"--qhd-mail-font:{fontFamily};" : "")}{(fontSize != null ? $"--qhd-mail-size:{fontSize};" : "")}";
+
+    /// <summary>Ermittelt Schriftart/-größe aus dem ersten Style der Signatur (bzw. &lt;font face&gt;).</summary>
+    static (string? Family, string? Size) SignatureFont(string? sig)
+    {
+        if (string.IsNullOrWhiteSpace(sig)) return (null, null);
+        string? family = null, size = null;
+        static string Clean(string v) => System.Net.WebUtility.HtmlDecode(v).Replace('"', '\'').Replace(";", "").Replace("<", "").Replace(">", "").Trim();
+        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(sig, @"style\s*=\s*(?:""([^""]*)""|'([^']*)')", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+        {
+            var style = System.Net.WebUtility.HtmlDecode(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value);
+            var f = System.Text.RegularExpressions.Regex.Match(style, @"font-family\s*:\s*([^;]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (family == null && f.Success) family = Clean(f.Groups[1].Value);
+            var s = System.Text.RegularExpressions.Regex.Match(style, @"font-size\s*:\s*([^;]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (size == null && s.Success) size = Clean(s.Groups[1].Value);
+            if (family != null && size != null) break;
+        }
+        if (family == null)
+        {
+            var face = System.Text.RegularExpressions.Regex.Match(sig, @"<font[^>]*\sface\s*=\s*[""']?([^""'>]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (face.Success) family = Clean(face.Groups[1].Value);
+        }
+        return (string.IsNullOrEmpty(family) ? null : family, string.IsNullOrEmpty(size) ? null : size);
+    }
+
+    string WrapWithFont(string html)
+    {
+        if ((fontFamily == null && fontSize == null) || html.Contains(FontWrapperMarker)) return html;
+        var css = (fontFamily != null ? $"font-family:{fontFamily};" : "") + (fontSize != null ? $"font-size:{fontSize};" : "");
+        return $"<div {FontWrapperMarker}=\"1\" style=\"{css}\">{html}</div>";
     }
 
     string Salutation() => string.IsNullOrWhiteSpace(ContactName) ? "Guten Tag," : $"Guten Tag {ContactName},";
@@ -142,6 +182,7 @@
         try
         {
             var uid = (await AuthState).User.UserId();
+            draft.BodyHtml = WrapWithFont(draft.BodyHtml ?? "");
             var e = await Mail.SendAsync(draft, uid);
             Toast.Notify(NotificationSeverity.Success, "E-Mail gesendet", draft.Subject);
             Dialog.Close(e);

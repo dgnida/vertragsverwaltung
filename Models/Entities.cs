@@ -109,6 +109,7 @@ public class Ticket
     public DateTime? ClosedAt { get; set; }
     public List<EmailMessage> Emails { get; set; } = new();
     public List<TicketNote> Notes { get; set; } = new();
+    public List<TicketFile> Files { get; set; } = new();
     public bool IsOpen => Status != TicketStatus.Erledigt && Status != TicketStatus.Geschlossen;
 }
 
@@ -119,6 +120,19 @@ public class TicketNote
     public string? UserId { get; set; }
     public ApplicationUser? User { get; set; }
     public string Text { get; set; } = "";
+    public DateTime CreatedAt { get; set; } = DateTime.Now;
+}
+
+/// <summary>Datei, die direkt an ein Ticket angehängt ist (unabhängig von E-Mails).</summary>
+public class TicketFile
+{
+    public int Id { get; set; }
+    public int TicketId { get; set; }
+    public string FileName { get; set; } = "";
+    public string ContentType { get; set; } = "application/octet-stream";
+    public byte[] Data { get; set; } = Array.Empty<byte>();
+    public long Size { get; set; }
+    public string? UserId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.Now;
 }
 

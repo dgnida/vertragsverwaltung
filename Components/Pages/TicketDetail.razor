@@ -81,6 +81,7 @@
                 {
                     <RadzenStack Orientation="Orientation.Horizontal" Gap="1rem" AlignItems="AlignItems.Center" class="rz-pt-4" Wrap="FlexWrap.Wrap">
                         <RadzenText TextStyle="TextStyle.Body2" class="rz-mb-0"><b>@contact.FullName</b></RadzenText>
+                        <RadzenButton Icon="badge" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" title="Ansprechpartner anzeigen" Click="ShowContact" />
                         @if (!string.IsNullOrEmpty(contact.Email)) { <RadzenLink Path="@($"mailto:{contact.Email}")" Text="@contact.Email" /> }
                         <PhoneLink Number="@contact.Phone" />
                         <PhoneLink Number="@contact.Mobile" />
@@ -128,7 +129,7 @@
         <RadzenColumn Size="12" SizeLG="8">
             <RadzenCard>
                 <RadzenText TextStyle="TextStyle.H6">E-Mails (@ticket.Emails.Count)</RadzenText>
-                <RadzenText TextStyle="TextStyle.Caption">.eml-Dateien können auf diese Seite gezogen werden.</RadzenText>
+                <RadzenText TextStyle="TextStyle.Caption">.eml-Dateien hierher ziehen = E-Mail importieren; andere Dateien werden ans Ticket angehängt.</RadzenText>
                 @foreach (var e in ticket.Emails.OrderByDescending(x => x.Date))
                 {
                     <RadzenCard Variant="Variant.Outlined" class="rz-mb-2 rz-p-3">
@@ -140,6 +141,7 @@
                             </div>
                             <RadzenStack Orientation="Orientation.Horizontal" Gap="0.25rem">
                                 <RadzenButton Icon="reply" Size="ButtonSize.Small" Text="Antworten" Click="@(() => Compose(e))" />
+                                <RadzenButton Icon="forward" Size="ButtonSize.Small" Text="Weiterleiten" ButtonStyle="ButtonStyle.Secondary" Variant="Variant.Outlined" Click="@(() => Forward(e))" />
                                 <RadzenButton Icon="@(expanded.Contains(e.Id) ? "expand_less" : "expand_more")" Size="ButtonSize.Small" Variant="Variant.Text"
                                               Click="@(() => { if (!expanded.Remove(e.Id)) expanded.Add(e.Id); })" />
                             </RadzenStack>
@@ -149,7 +151,17 @@
                             <div class="rz-mt-1">
                                 @foreach (var a in e.Attachments)
                                 {
-                                    <RadzenLink Path="@($"api/attachments/{a.Id}")" Target="_blank" Text="@a.FileName" Icon="attach_file" class="rz-me-3" />
+                                    var url = $"api/attachments/{a.Id}";
+                                    @if (FilePreviewDialog.CanPreview(a.ContentType, a.FileName))
+                                    {
+                                        <a href="javascript:void(0)" class="rz-link rz-me-1" title="Vorschau" @onclick="@(() => PreviewAttachment(e, a))">
+                                            <RadzenIcon Icon="@(FilePreviewDialog.IsImageType(a.ContentType, a.FileName) ? "image" : "visibility")" /> @a.FileName</a>
+                                        <RadzenLink Path="@url" Target="_blank" Icon="download" title="Herunterladen" class="rz-me-3" />
+                                    }
+                                    else
+                                    {
+                                        <RadzenLink Path="@url" Target="_blank" Text="@a.FileName" Icon="attach_file" class="rz-me-3" />
+                                    }
                                 }
                             </div>
                         }
@@ -165,6 +177,34 @@
             </RadzenCard>
         </RadzenColumn>
         <RadzenColumn Size="12" SizeLG="4">
+            <RadzenCard class="rz-mb-4">
+                <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center">
+                    <RadzenText TextStyle="TextStyle.H6" class="rz-mb-0">Dateien (@files.Count)</RadzenText>
+                    <label class="rz-button rz-button-sm rz-variant-outlined rz-primary rz-shade-default" style="cursor:pointer" title="Dateien an das Ticket anhängen">
+                        <span class="rz-button-box"><i class="notranslate rz-button-icon-left rzi">attach_file</i><span class="rz-button-text">Anhängen</span></span>
+                        <InputFile OnChange="PickTicketFiles" multiple style="display:none" />
+                    </label>
+                </RadzenStack>
+                <RadzenText TextStyle="TextStyle.Caption">Dateien können auch auf diese Seite gezogen werden.</RadzenText>
+                @foreach (var f in files)
+                {
+                    var url = $"api/ticketfiles/{f.Id}";
+                    <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.25rem" class="rz-mt-1">
+                        @if (FilePreviewDialog.CanPreview(f.ContentType, f.FileName))
+                        {
+                            <a href="javascript:void(0)" class="rz-link" style="flex:1;overflow:hidden;text-overflow:ellipsis" title="Vorschau" @onclick="@(() => PreviewTicketFile(f))">
+                                <RadzenIcon Icon="@(FilePreviewDialog.IsImageType(f.ContentType, f.FileName) ? "image" : "visibility")" /> @f.FileName</a>
+                        }
+                        else
+                        {
+                            <RadzenLink Path="@url" Target="_blank" Text="@f.FileName" Icon="description" Style="flex:1;overflow:hidden;text-overflow:ellipsis" />
+                        }
+                        <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0" title="@($"{f.CreatedAt:g}")">@FormatSize(f.Size)</RadzenText>
+                        <RadzenLink Path="@url" Target="_blank" Icon="download" title="Herunterladen" />
+                        <RadzenButton Icon="delete" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" ButtonStyle="ButtonStyle.Danger" title="Datei entfernen" Click="@(() => DeleteTicketFile(f))" />
+                    </RadzenStack>
+                }
+            </RadzenCard>
             <RadzenCard>
                 <RadzenText TextStyle="TextStyle.H6">Notizen</RadzenText>
                 <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
@@ -215,6 +255,8 @@
         users = await db.Users.OrderBy(u => u.DisplayName).ToListAsync();
         categories = await db.Tickets.Where(t => t.Category != null).Select(t => t.Category!).Distinct().ToListAsync();
         await LoadContacts(db);
+        files = await db.TicketFiles.Where(f => f.TicketId == Id).OrderByDescending(f => f.CreatedAt)
+            .Select(f => new TicketFile { Id = f.Id, TicketId = f.TicketId, FileName = f.FileName, ContentType = f.ContentType, Size = f.Size, CreatedAt = f.CreatedAt }).ToListAsync();
         // Reihenfolge wie in der Firmenansicht (neueste zuerst), inkl. erledigter Tickets
         siblings = ticket.CompanyId == null ? new()
             : await db.Tickets.Where(t => t.CompanyId == ticket.CompanyId).OrderByDescending(t => t.Id).Select(t => t.Id).ToListAsync();
@@ -319,9 +361,124 @@
         }
     }
 
+    List<TicketFile> files = new();
+
+    static string FormatSize(long b) => b >= 1024 * 1024 ? $"{b / 1024d / 1024:0.0} MB" : $"{Math.Max(1, b / 1024)} KB";
+
+    async Task ShowContact()
+    {
+        if (contact == null) return;
+        await Dialog.OpenAsync<ContactInfoDialog>(contact.FullName, new Dictionary<string, object?> { ["ContactId"] = contact.Id },
+            new DialogOptions { Width = "520px", Draggable = true });
+    }
+
+    async Task PreviewAttachment(EmailMessage e, EmailAttachment a)
+    {
+        var list = e.Attachments.Where(x => FilePreviewDialog.CanPreview(x.ContentType, x.FileName)).ToList();
+        await OpenPreview(list.Select(x => new FilePreviewDialog.PreviewFile(x.FileName, x.ContentType, $"api/attachments/{x.Id}")).ToList(), list.IndexOf(a));
+    }
+
+    async Task PreviewTicketFile(TicketFile f)
+    {
+        var list = files.Where(x => FilePreviewDialog.CanPreview(x.ContentType, x.FileName)).ToList();
+        await OpenPreview(list.Select(x => new FilePreviewDialog.PreviewFile(x.FileName, x.ContentType, $"api/ticketfiles/{x.Id}")).ToList(), list.IndexOf(f));
+    }
+
+    Task OpenPreview(List<FilePreviewDialog.PreviewFile> list, int start) =>
+        Dialog.OpenAsync<FilePreviewDialog>("Vorschau", new Dictionary<string, object?> { ["Files"] = list, ["StartIndex"] = Math.Max(0, start) },
+            new DialogOptions { Width = "1000px", Height = "85vh", Resizable = true, Draggable = true, CloseDialogOnOverlayClick = true, CloseDialogOnEsc = true });
+
+    async Task AddTicketFile(DraftAttachment a)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        db.TicketFiles.Add(new TicketFile { TicketId = Id, FileName = a.FileName, ContentType = a.ContentType, Data = a.Data, Size = a.Data.LongLength, UserId = userId });
+        await db.SaveChangesAsync();
+    }
+
+    async Task PickTicketFiles(InputFileChangeEventArgs e)
+    {
+        try
+        {
+            foreach (var f in e.GetMultipleFiles(20))
+            {
+                using var ms = new MemoryStream();
+                await f.OpenReadStream(50 * 1024 * 1024).CopyToAsync(ms);
+                await AddTicketFile(new DraftAttachment { FileName = f.Name, ContentType = string.IsNullOrEmpty(f.ContentType) ? "application/octet-stream" : f.ContentType, Data = ms.ToArray() });
+            }
+            Toast.Notify(NotificationSeverity.Success, "Datei(en) angehängt");
+        }
+        catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "Anhängen fehlgeschlagen", ex.Message); }
+        await Load();
+    }
+
+    async Task DeleteTicketFile(TicketFile f)
+    {
+        if (await Dialog.Confirm($"Datei „{f.FileName}“ aus dem Ticket entfernen?", "Datei entfernen",
+                new ConfirmOptions { OkButtonText = "Entfernen", CancelButtonText = "Abbrechen" }) != true) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        await db.TicketFiles.Where(x => x.Id == f.Id).ExecuteDeleteAsync();
+        await Load();
+    }
+
+    async Task Forward(EmailMessage e)
+    {
+        await Save(false);
+        if (await Dialog.OpenAsync<ForwardDialog>("E-Mail weiterleiten", null, new DialogOptions { Width = "640px", Draggable = true })
+            is not ForwardDialog.Result fr) return;
+
+        var subj = e.Subject ?? ticket!.Title;
+        var cleanSubj = System.Text.RegularExpressions.Regex.Replace(subj, @"\s*\[T-\d+\]", "").Trim();
+        Ticket? created = null;
+        if (fr.NewTicket)
+            created = await TicketSvc.CreateQuickAsync(fr.Contact?.CompanyId, fr.Contact?.Id, userId, TicketSource.Email,
+                title: string.IsNullOrWhiteSpace(cleanSubj) ? null : cleanSubj, description: e.BodyText);
+
+        string H(string? s) => System.Net.WebUtility.HtmlEncode(s ?? "");
+        var quote = !string.IsNullOrEmpty(e.BodyHtml) ? SafeHtml(e.BodyHtml) : H(e.BodyText).Replace("\n", "<br>");
+        var draft = new EmailDraft
+        {
+            To = fr.To,
+            Subject = (subj.StartsWith("WG:", StringComparison.OrdinalIgnoreCase) || subj.StartsWith("FW:", StringComparison.OrdinalIgnoreCase) ? cleanSubj : "WG: " + cleanSubj),
+            TicketId = created?.Id ?? ticket!.Id,
+            CompanyId = created != null ? created.CompanyId : ticket!.CompanyId,
+            BodyHtml = $"<p><br></p><hr><p><small><b>Von:</b> {H(e.FromName ?? e.From)} &lt;{H(e.From)}&gt;<br><b>Gesendet:</b> {e.Date:g}<br><b>An:</b> {H(e.To)}"
+                     + (string.IsNullOrWhiteSpace(e.Cc) ? "" : $"<br><b>Cc:</b> {H(e.Cc)}") + $"<br><b>Betreff:</b> {H(e.Subject)}</small></p>{quote}",
+            Attachments = e.Attachments.Select(a => new DraftAttachment { FileName = a.FileName, ContentType = a.ContentType, Data = a.Data }).ToList()
+        };
+        var result = await Dialog.OpenAsync<EmailComposer>("Weiterleiten", new Dictionary<string, object?>
+        {
+            ["Draft"] = draft,
+            ["RequestText"] = e.BodyText,
+            ["RequestSubject"] = e.Subject,
+            ["ContactName"] = fr.Contact?.FullName
+        }, new DialogOptions { Width = "960px", Resizable = true, Draggable = true, CloseDialogOnOverlayClick = false });
+
+        if (result == null)
+        {
+            if (created != null) await TicketSvc.DeleteAsync(created.Id);   // abgebrochen: leeres Ticket wieder entfernen
+            return;
+        }
+        await using (var db = await DbFactory.CreateDbContextAsync())
+        {
+            db.TicketNotes.Add(new TicketNote { TicketId = ticket!.Id, UserId = userId,
+                Text = created != null ? $"E-Mail „{e.Subject}“ an {fr.To} weitergeleitet – neues Ticket {created.Number}." : $"E-Mail „{e.Subject}“ an {fr.To} weitergeleitet." });
+            await db.SaveChangesAsync();
+        }
+        if (created != null)
+            Toast.Notify(new NotificationMessage { Severity = NotificationSeverity.Success, Summary = $"Neues Ticket {created.Number} angelegt", Detail = "Zum Öffnen hier klicken.", Duration = 10000,
+                Click = _ => Nav.NavigateTo($"tickets/{created.Id}") });
+        await Load();
+    }
+
     async Task DropEml(DraftAttachment a)
     {
-        if (!a.FileName.EndsWith(".eml", StringComparison.OrdinalIgnoreCase)) { Toast.Notify(NotificationSeverity.Warning, "Nur .eml-Dateien können importiert werden", a.FileName); return; }
+        if (!a.FileName.EndsWith(".eml", StringComparison.OrdinalIgnoreCase))
+        {
+            await AddTicketFile(a);
+            Toast.Notify(NotificationSeverity.Success, "Datei an Ticket angehängt", a.FileName);
+            await Load();
+            return;
+        }
         var e = await Mail.ImportEmlAsync(new MemoryStream(a.Data), ticket!.CompanyId, ticket.Id);
         Toast.Notify(e != null ? NotificationSeverity.Success : NotificationSeverity.Info, e != null ? "E-Mail importiert" : "E-Mail bereits vorhanden", a.FileName);
         await Load();

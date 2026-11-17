@@ -57,10 +57,31 @@ public class TelephonyController(TelephonyService phone, SettingsService setting
 public class AttachmentController(IDbContextFactory<ApplicationDbContext> dbf) : Controller
 {
     [HttpGet("{id:int}")]
-    public async Task<IActionResult> Get(int id)
+    public async Task<IActionResult> Get(int id, bool inline = false)
     {
         await using var db = await dbf.CreateDbContextAsync();
         var a = await db.EmailAttachments.FindAsync(id);
-        return a == null ? NotFound() : File(a.Data, a.ContentType, a.FileName);
+        return a == null ? NotFound() : Deliver(this, a.Data, a.ContentType, a.FileName, inline);
+    }
+
+    /// <summary>inline=true: Anzeige im Browser (Vorschau), sonst Download.</summary>
+    internal static IActionResult Deliver(Controller c, byte[] data, string contentType, string fileName, bool inline)
+    {
+        if (!inline) return c.File(data, contentType, fileName);
+        c.Response.Headers.ContentDisposition = new System.Net.Mime.ContentDisposition { Inline = true, FileName = fileName }.ToString();
+        c.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        return c.File(data, contentType);
+    }
+}
+
+[Route("api/ticketfiles"), Authorize]
+public class TicketFileController(IDbContextFactory<ApplicationDbContext> dbf) : Controller
+{
+    [HttpGet("{id:int}")]
+    public async Task<IActionResult> Get(int id, bool inline = false)
+    {
+        await using var db = await dbf.CreateDbContextAsync();
+        var f = await db.TicketFiles.FindAsync(id);
+        return f == null ? NotFound() : AttachmentController.Deliver(this, f.Data, f.ContentType, f.FileName, inline);
     }
 }

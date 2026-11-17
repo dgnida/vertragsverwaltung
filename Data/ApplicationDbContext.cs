@@ -12,6 +12,7 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<Contact> Contacts => Set<Contact>();
     public DbSet<Ticket> Tickets => Set<Ticket>();
     public DbSet<TicketNote> TicketNotes => Set<TicketNote>();
+    public DbSet<TicketFile> TicketFiles => Set<TicketFile>();
     public DbSet<EmailMessage> Emails => Set<EmailMessage>();
     public DbSet<EmailAttachment> EmailAttachments => Set<EmailAttachment>();
     public DbSet<TicketSuggestion> TicketSuggestions => Set<TicketSuggestion>();
@@ -31,6 +32,7 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
         b.Entity<Company>().HasMany(c => c.Tickets).WithOne(t => t.Company!).HasForeignKey(t => t.CompanyId).OnDelete(DeleteBehavior.SetNull);
         b.Entity<Ticket>().HasMany(t => t.Emails).WithOne(e => e.Ticket!).HasForeignKey(e => e.TicketId).OnDelete(DeleteBehavior.SetNull);
         b.Entity<Ticket>().HasMany(t => t.Notes).WithOne().HasForeignKey(n => n.TicketId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<Ticket>().HasMany(t => t.Files).WithOne().HasForeignKey(f => f.TicketId).OnDelete(DeleteBehavior.Cascade);
         b.Entity<Ticket>().HasOne(t => t.Contact).WithMany().HasForeignKey(t => t.ContactId).OnDelete(DeleteBehavior.SetNull);
         b.Entity<EmailMessage>().HasMany(e => e.Attachments).WithOne().HasForeignKey(a => a.EmailMessageId).OnDelete(DeleteBehavior.Cascade);
         b.Entity<EmailMessage>().HasOne(e => e.Company).WithMany().HasForeignKey(e => e.CompanyId).OnDelete(DeleteBehavior.SetNull);
