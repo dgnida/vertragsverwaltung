@@ -51,6 +51,21 @@ public class TelephonyController(TelephonyService phone, SettingsService setting
         var suggestionId = await db.TicketSuggestions.Where(s => s.CallLogId == log.Id).Select(s => (int?)s.Id).FirstOrDefaultAsync();
         return Ok(new { log.Id, log.CompanyId, log.ContactId, log.TicketId, SuggestionId = suggestionId });
     }
+
+    /// <summary>Lässt ein bereits geöffnetes HelpDesk-Fenster (des Benutzers mit der Nebenstelle) zur Zielseite wechseln.
+    /// opened=false: kein Fenster offen – der Aufrufer darf selbst einen Browser öffnen.</summary>
+    [AcceptVerbs("GET", "POST"), Route("open"), AllowAnonymous, IgnoreAntiforgeryToken]
+    public async Task<IActionResult> Open(string token, string target, string? extension, [FromServices] AppEvents events)
+    {
+        var s = await settings.GetAsync();
+        if (string.IsNullOrEmpty(s.TelephonyWebhookToken) || token != s.TelephonyWebhookToken) return Unauthorized();
+        if (string.IsNullOrWhiteSpace(target) || target.Contains("://") || target.StartsWith("/")) return BadRequest("target ungültig");
+        await using var db = await dbf.CreateDbContextAsync();
+        var uid = string.IsNullOrWhiteSpace(extension) ? null
+            : await db.Users.Where(u => u.PhoneExtension == extension).Select(u => u.Id).FirstOrDefaultAsync();
+        var opened = (uid != null && events.RequestNavigate(uid, target)) || (uid == null && events.RequestNavigate(null, target));
+        return Ok(new { Opened = opened });
+    }
 }
 
 [Route("api/attachments"), Authorize]

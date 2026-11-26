@@ -193,7 +193,7 @@ public sealed class TrayApp : ApplicationContext
                            : r?.SuggestionId is int sg ? $"suggestions?s={sg}"
                            : r?.CompanyId is int c ? $"companies/{c}"
                            : cfg.OpenInBrowser == "always" ? "calls" : null;
-            if (target != null && cfg.OpenInBrowser is "ticket" or "always")
+            if (target != null && cfg.OpenInBrowser is "ticket" or "always" && !await OpenInExistingWindowAsync(baseUrl, target))
                 Process.Start(new ProcessStartInfo(baseUrl + target) { UseShellExecute = true });
         }
         catch (Exception ex)
@@ -202,6 +202,24 @@ public sealed class TrayApp : ApplicationContext
             Balloon("Anruf nicht gemeldet", $"{number}: {ex.Message}");
         }
     }
+
+    /// <summary>Bittet ein bereits offenes HelpDesk-Fenster, zur Seite zu wechseln. false = keins offen (oder ältere Server-Version).</summary>
+    async Task<bool> OpenInExistingWindowAsync(string baseUrl, string target)
+    {
+        try
+        {
+            var url = $"{baseUrl}api/telephony/open?token={Uri.EscapeDataString(cfg.Token)}&target={Uri.EscapeDataString(target)}";
+            if (!string.IsNullOrWhiteSpace(cfg.Extension)) url += $"&extension={Uri.EscapeDataString(cfg.Extension)}";
+            using var resp = await http.PostAsync(url, null);
+            if (!resp.IsSuccessStatusCode) return false;
+            var r = await resp.Content.ReadFromJsonAsync<OpenResult>(new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            if (r?.Opened == true) Log.Write($"Im offenen Fenster angezeigt: {target}");
+            return r?.Opened == true;
+        }
+        catch (Exception ex) { Log.Write("Offenes Fenster nicht erreichbar: " + ex.Message); return false; }
+    }
+
+    record OpenResult(bool Opened);
 
     void TestCall()
     {

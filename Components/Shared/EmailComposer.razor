@@ -9,10 +9,20 @@
     <RadzenStack Gap="0.75rem">
         <RadzenRow Gap="0.5rem">
             <RadzenColumn Size="12" SizeMD="6">
-                <RadzenFormField Text="An" Style="width:100%"><RadzenTextBox @bind-Value="draft.To" /></RadzenFormField>
+                <RadzenStack Orientation="Orientation.Horizontal" Gap="0.25rem" AlignItems="AlignItems.End">
+                    <RadzenFormField Text="An" Style="flex:1"><RadzenTextBox @bind-Value="draft.To" /></RadzenFormField>
+                    <RadzenDropDown TValue="int?" Data="contacts" TextProperty="Label" ValueProperty="Id" @bind-Value="pickTo" Placeholder="+ Ansprechpartner"
+                                    AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" Style="width:200px"
+                                    Change="@(() => AddRecipient(false))" />
+                </RadzenStack>
             </RadzenColumn>
             <RadzenColumn Size="12" SizeMD="6">
-                <RadzenFormField Text="Cc" Style="width:100%"><RadzenTextBox @bind-Value="draft.Cc" /></RadzenFormField>
+                <RadzenStack Orientation="Orientation.Horizontal" Gap="0.25rem" AlignItems="AlignItems.End">
+                    <RadzenFormField Text="Cc" Style="flex:1"><RadzenTextBox @bind-Value="draft.Cc" /></RadzenFormField>
+                    <RadzenDropDown TValue="int?" Data="contacts" TextProperty="Label" ValueProperty="Id" @bind-Value="pickCc" Placeholder="+ Ansprechpartner"
+                                    AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" Style="width:200px"
+                                    Change="@(() => AddRecipient(true))" />
+                </RadzenStack>
             </RadzenColumn>
         </RadzenRow>
         <RadzenFormField Text="Betreff" Style="width:100%"><RadzenTextBox @bind-Value="draft.Subject" /></RadzenFormField>
@@ -76,12 +86,16 @@
     string? aiInstruction, aiReasoning;
     List<string> aiArticles = new();
     string? signature;
+    record ContactOption(int Id, string Label, string Email);
+    List<ContactOption> contacts = new();
+    int? pickTo, pickCc;
 
     protected override async Task OnInitializedAsync()
     {
         draft = Draft;
         await using var db = await DbFactory.CreateDbContextAsync();
         articles = await db.KnowledgeArticles.OrderBy(a => a.Category).ThenBy(a => a.Title).ToListAsync();
+        await LoadContacts(db);
         aiAvailable = await Ai.IsConfiguredAsync();
         signature = (await Settings.GetForUserAsync((await AuthState).User.UserId())).Signature;
         (fontFamily, fontSize) = SignatureFont(signature);
@@ -134,6 +148,34 @@
         if ((fontFamily == null && fontSize == null) || html.Contains(FontWrapperMarker)) return html;
         var css = (fontFamily != null ? $"font-family:{fontFamily};" : "") + (fontSize != null ? $"font-size:{fontSize};" : "");
         return $"<div {FontWrapperMarker}=\"1\" style=\"{css}\">{html}</div>";
+    }
+
+    /// <summary>Ansprechpartner mit E-Mail; die der Firma der E-Mail bzw. des Tickets zuerst.</summary>
+    async Task LoadContacts(ApplicationDbContext db)
+    {
+        var companyId = draft.CompanyId;
+        if (companyId == null && draft.TicketId is int tid)
+            companyId = await db.Tickets.Where(t => t.Id == tid).Select(t => t.CompanyId).FirstOrDefaultAsync();
+        var list = await db.Contacts.Where(c => c.Email != null && c.Email != "")
+            .Select(c => new { c.Id, c.FirstName, c.LastName, c.Email, c.CompanyId, Company = c.Company!.Name }).ToListAsync();
+        contacts = list.OrderBy(c => c.CompanyId == companyId ? 0 : 1).ThenBy(c => c.Company).ThenBy(c => c.LastName)
+            .Select(c => new ContactOption(c.Id, $"{$"{c.FirstName} {c.LastName}".Trim()} ({c.Company}) <{c.Email}>", c.Email!)).ToList();
+    }
+
+    void AddRecipient(bool cc)
+    {
+        var c = contacts.FirstOrDefault(x => x.Id == (cc ? pickCc : pickTo));
+        if (c != null)
+        {
+            var cur = (cc ? draft.Cc : draft.To) ?? "";
+            var existing = cur.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (!existing.Contains(c.Email, StringComparer.OrdinalIgnoreCase))
+            {
+                var next = string.IsNullOrWhiteSpace(cur) ? c.Email : cur.TrimEnd().TrimEnd(',', ';') + ", " + c.Email;
+                if (cc) draft.Cc = next; else draft.To = next;
+            }
+        }
+        pickTo = pickCc = null;
     }
 
     string Salutation() => string.IsNullOrWhiteSpace(ContactName) ? "Guten Tag," : $"Guten Tag {ContactName},";

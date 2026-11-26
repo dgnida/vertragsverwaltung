@@ -86,6 +86,16 @@ public class AppEvents
     public void RaiseChat(ChatMessage m) => ChatReceived?.Invoke(m);
     public void RaisePresence() => PresenceChanged?.Invoke();
     public void RaiseData() => DataChanged?.Invoke();
+
+    /// <summary>Navigationswunsch an offene Browser-Fenster (userId null = alle). Liefert true, wenn mindestens ein Fenster ihn übernommen hat.</summary>
+    public event Func<string?, string, bool>? NavigateRequested;
+    public bool RequestNavigate(string? userId, string target)
+    {
+        var handled = false;
+        foreach (var h in NavigateRequested?.GetInvocationList().Cast<Func<string?, string, bool>>() ?? [])
+            try { handled |= h(userId, target); } catch { }
+        return handled;
+    }
 }
 
 public class PresenceService(AppEvents events)

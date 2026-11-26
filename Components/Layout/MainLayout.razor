@@ -97,6 +97,7 @@
         userId = (await AuthState).User.UserId();
         Events.NotificationCreated += OnNotification;
         Events.DataChanged += OnData;
+        Events.NavigateRequested += OnNavigateRequested;
         Theme.ThemeChanged += OnTheme;
         await Load();
     }
@@ -152,6 +153,14 @@
         });
     }
 
+    // Eingehender Anruf: bereits offenes Fenster navigiert, statt dass ein neuer Browser-Tab geöffnet wird
+    bool OnNavigateRequested(string? forUser, string target)
+    {
+        if (userId == null || (forUser != null && forUser != userId)) return false;
+        _ = InvokeAsync(() => Nav.NavigateTo(target));
+        return true;
+    }
+
     void OnData() => InvokeAsync(async () => { await Load(); StateHasChanged(); });
 
     async Task ShowNotifications(MouseEventArgs _) => await popup.ToggleAsync(bell.Element);
@@ -177,6 +186,7 @@
     {
         Events.NotificationCreated -= OnNotification;
         Events.DataChanged -= OnData;
+        Events.NavigateRequested -= OnNavigateRequested;
         Theme.ThemeChanged -= OnTheme;
     }
 }
