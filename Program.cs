@@ -5,10 +5,10 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Radzen;
-using QuickHelpDesk.Components;
-using QuickHelpDesk.Data;
-using QuickHelpDesk.Models;
-using QuickHelpDesk.Services;
+using Vertragsverwaltung.Components;
+using Vertragsverwaltung.Data;
+using Vertragsverwaltung.Models;
+using Vertragsverwaltung.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -19,13 +19,13 @@ builder.Services.AddControllers();
 builder.Services.AddRadzenComponents();
 builder.Services.AddRadzenCookieThemeService(options =>
 {
-    options.Name = "QuickHelpDeskTheme";
+    options.Name = "VertragsverwaltungTheme";
     options.Duration = TimeSpan.FromDays(365);
 });
 builder.Services.AddHttpClient();
 
 // Datenbank (SQLite)
-var csb = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(builder.Configuration.GetConnectionString("Default") ?? "Data Source=quickhelpdesk.db");
+var csb = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(builder.Configuration.GetConnectionString("Default") ?? "Data Source=vertragsverwaltung.db");
 if (!Path.IsPathRooted(csb.DataSource)) csb.DataSource = Path.Combine(builder.Environment.ContentRootPath, csb.DataSource); // nicht vom Arbeitsverzeichnis abhängig
 var cs = csb.ToString();
 builder.Services.AddDbContextFactory<ApplicationDbContext>(o => o.UseSqlite(cs));
@@ -43,6 +43,7 @@ builder.Services.AddIdentity<ApplicationUser, IdentityRole>(o =>
     .AddClaimsPrincipalFactory<AppClaimsFactory>();
 builder.Services.ConfigureApplicationCookie(o =>
 {
+    o.Cookie.Name = ".Vertragsverwaltung.Auth";
     o.LoginPath = "/login";
     o.ExpireTimeSpan = TimeSpan.FromDays(14);
     o.SlidingExpiration = true;
@@ -80,7 +81,7 @@ using (var scope = app.Services.CreateScope())
     var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
     var log = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Startup");
 
-    // Notfall-Zugang: QuickHelpDesk.exe --reset-admin <benutzer> <passwort>
+    // Notfall-Zugang: Vertragsverwaltung.exe --reset-admin <benutzer> <passwort>
     // Legt den Benutzer an bzw. setzt Passwort zurück, entsperrt ihn, gibt Admin-Rechte und beendet die App.
     var ri = Array.IndexOf(args, "--reset-admin");
     if (ri >= 0)

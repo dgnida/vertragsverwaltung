@@ -3,10 +3,10 @@ using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
-using QuickHelpDesk.Data;
-using QuickHelpDesk.Models;
+using Vertragsverwaltung.Data;
+using Vertragsverwaltung.Models;
 
-namespace QuickHelpDesk.Services;
+namespace Vertragsverwaltung.Services;
 
 public record AiSuggestion(List<int> ArticleIds, string Subject, string BodyHtml, string? Reasoning);
 

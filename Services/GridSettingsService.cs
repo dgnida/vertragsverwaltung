@@ -1,11 +1,11 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.EntityFrameworkCore;
-using QuickHelpDesk.Data;
-using QuickHelpDesk.Models;
+using Vertragsverwaltung.Data;
+using Vertragsverwaltung.Models;
 using Radzen;
 
-namespace QuickHelpDesk.Services;
+namespace Vertragsverwaltung.Services;
 
 /// <summary>
 /// Zustand eines RadzenDataGrid für <c>@bind-Settings="state.Value"</c>.

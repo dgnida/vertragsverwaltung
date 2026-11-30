@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Hosting;
 
-namespace QuickHelpDesk.Controllers
+namespace Vertragsverwaltung.Controllers
 {
     public partial class UploadController : Controller
     {

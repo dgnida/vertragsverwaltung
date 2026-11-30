@@ -6,10 +6,10 @@ using MailKit.Search;
 using MailKit.Security;
 using Microsoft.EntityFrameworkCore;
 using MimeKit;
-using QuickHelpDesk.Data;
-using QuickHelpDesk.Models;
+using Vertragsverwaltung.Data;
+using Vertragsverwaltung.Models;
 
-namespace QuickHelpDesk.Services;
+namespace Vertragsverwaltung.Services;
 
 public class DraftAttachment
 {

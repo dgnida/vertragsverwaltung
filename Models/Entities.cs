@@ -1,7 +1,7 @@
 ﻿using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Identity;
 
-namespace QuickHelpDesk.Models;
+namespace Vertragsverwaltung.Models;
 
 public class ApplicationUser : IdentityUser
 {

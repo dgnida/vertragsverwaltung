@@ -1,8 +1,8 @@
 using Microsoft.EntityFrameworkCore;
-using QuickHelpDesk.Data;
-using QuickHelpDesk.Models;
+using Vertragsverwaltung.Data;
+using Vertragsverwaltung.Models;
 
-namespace QuickHelpDesk.Services;
+namespace Vertragsverwaltung.Services;
 
 /// <summary>Absender-Blacklist und Zuordnungsregeln für eingehende E-Mails.</summary>
 public class SuggestionRuleService(IDbContextFactory<ApplicationDbContext> dbf, AppEvents events)

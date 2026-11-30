@@ -1,10 +1,10 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
-using QuickHelpDesk.Data;
-using QuickHelpDesk.Models;
+using Vertragsverwaltung.Data;
+using Vertragsverwaltung.Models;
 
-namespace QuickHelpDesk.Services;
+namespace Vertragsverwaltung.Services;
 
 /// <summary>Ordnet E-Mail-Adressen und Telefonnummern Firmen/Ansprechpartnern zu.</summary>
 public partial class MatchingService(IDbContextFactory<ApplicationDbContext> dbf)

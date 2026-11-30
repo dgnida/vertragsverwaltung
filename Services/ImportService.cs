@@ -2,10 +2,10 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
-using QuickHelpDesk.Data;
-using QuickHelpDesk.Models;
+using Vertragsverwaltung.Data;
+using Vertragsverwaltung.Models;
 
-namespace QuickHelpDesk.Services;
+namespace Vertragsverwaltung.Services;
 
 /// <summary>CSV-Import (Trennzeichen ; oder , automatisch, erste Zeile = Spaltenüberschriften, deutsch oder englisch).</summary>
 public class ImportService(IDbContextFactory<ApplicationDbContext> dbf, AppEvents events, AiService ai)

@@ -1,8 +1,8 @@
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
-using QuickHelpDesk.Models;
+using Vertragsverwaltung.Models;
 
-namespace QuickHelpDesk.Data;
+namespace Vertragsverwaltung.Data;
 
 public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
 {

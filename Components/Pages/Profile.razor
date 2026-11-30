@@ -11,7 +11,7 @@
 <RadzenTabs>
     <Tabs>
         <RadzenTabsItem Text="E-Mail-Konto">
-            <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-3">Ihr persönliches E-Mail-Konto: Alle E-Mails, die Sie aus Quick HelpDesk senden, gehen mit dieser Adresse und Signatur hinaus. Ohne eingerichtetes Konto ist kein Versand möglich.</RadzenText>
+            <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-3">Ihr persönliches E-Mail-Konto: Alle E-Mails, die Sie aus Vertragsverwaltung senden, gehen mit dieser Adresse und Signatur hinaus. Ohne eingerichtetes Konto ist kein Versand möglich.</RadzenText>
             @if (string.IsNullOrWhiteSpace(u.SmtpHost) && !string.IsNullOrWhiteSpace(legacy?.SmtpHost) && !string.IsNullOrWhiteSpace(legacy?.SenderAddress))
             {
                 <RadzenAlert AlertStyle="AlertStyle.Info" Variant="Variant.Flat" Shade="Shade.Lighter" AllowClose="false" class="rz-mb-3">

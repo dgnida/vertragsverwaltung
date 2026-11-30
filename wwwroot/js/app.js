@@ -1,4 +1,4 @@
-// Quick HelpDesk – Drag & Drop, Strg+V (Screenshots) und Hilfsfunktionen
+// Vertragsverwaltung – Drag & Drop, Strg+V (Screenshots) und Hilfsfunktionen
 window.qhd = {
     initDropZone: function (el, dotnet, handlePaste) {
         if (!el || el._qhdInit) return;

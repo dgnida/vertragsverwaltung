@@ -3,11 +3,11 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using QuickHelpDesk.Data;
-using QuickHelpDesk.Models;
-using QuickHelpDesk.Services;
+using Vertragsverwaltung.Data;
+using Vertragsverwaltung.Models;
+using Vertragsverwaltung.Services;
 
-namespace QuickHelpDesk.Controllers;
+namespace Vertragsverwaltung.Controllers;
 
 [Route("account")]
 public class AccountController(SignInManager<ApplicationUser> signIn, ILogger<AccountController> log) : Controller

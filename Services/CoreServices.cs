@@ -4,15 +4,15 @@ using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Components.Server.Circuits;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
-using QuickHelpDesk.Data;
-using QuickHelpDesk.Models;
+using Vertragsverwaltung.Data;
+using Vertragsverwaltung.Models;
 
-namespace QuickHelpDesk.Services;
+namespace Vertragsverwaltung.Services;
 
 /// <summary>Lesen/Schreiben der Konfiguration inkl. Ver-/Entschlüsselung von Geheimnissen.</summary>
 public class SettingsService(IDbContextFactory<ApplicationDbContext> dbf, IDataProtectionProvider dp)
 {
-    private readonly IDataProtector _p = dp.CreateProtector("QuickHelpDesk.Settings");
+    private readonly IDataProtector _p = dp.CreateProtector("Vertragsverwaltung.Settings");
 
     public async Task<AppSettings> GetAsync()
     {

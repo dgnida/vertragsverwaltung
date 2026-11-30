@@ -1,8 +1,8 @@
 using Microsoft.EntityFrameworkCore;
-using QuickHelpDesk.Data;
-using QuickHelpDesk.Models;
+using Vertragsverwaltung.Data;
+using Vertragsverwaltung.Models;
 
-namespace QuickHelpDesk.Services;
+namespace Vertragsverwaltung.Services;
 
 public class TicketService(IDbContextFactory<ApplicationDbContext> dbf, SettingsService settings, NotificationHub notify, AppEvents events)
 {

@@ -1,6 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 
-namespace QuickHelpDesk.Data;
+namespace Vertragsverwaltung.Data;
 
 /// <summary>
 /// Ergänzt fehlende Spalten in einer bestehenden SQLite-Datenbank (EnsureCreated legt nur neue DBs an).

@@ -11,7 +11,7 @@ namespace CloudyaCallBridge;
 
 /// <summary>
 /// Liest das Anruf-Popup des NFON-Desktop-Clients „Cloudya“ per UI Automation aus
-/// und meldet eingehende Anrufe an den Quick-HelpDesk-Webhook api/telephony/incoming.
+/// und meldet eingehende Anrufe an den Vertragsverwaltung-Webhook api/telephony/incoming.
 /// </summary>
 public sealed class Config
 {
@@ -34,7 +34,7 @@ public sealed class Config
     }
 
     /// <summary>
-    /// Erlaubt, die komplette Webhook-URL aus den Quick-HelpDesk-Einstellungen in „Token“ (oder „HelpdeskUrl“)
+    /// Erlaubt, die komplette Webhook-URL aus den Vertragsverwaltung-Einstellungen in „Token“ (oder „HelpdeskUrl“)
     /// einzufügen: Token und Basis-URL werden daraus gelesen.
     /// </summary>
     void Normalize()
@@ -135,7 +135,7 @@ public sealed class TrayApp : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Beenden", null, (_, _) => ExitThread());
 
-        tray = new NotifyIcon { Icon = SystemIcons.Information, Text = "Cloudya → Quick-HelpDesk", ContextMenuStrip = menu, Visible = true };
+        tray = new NotifyIcon { Icon = SystemIcons.Information, Text = "Cloudya → Vertragsverwaltung", ContextMenuStrip = menu, Visible = true };
         if (!cfg.IsValid) Balloon("Einrichtung nötig", "Bitte HelpdeskUrl und Token in den Einstellungen eintragen.");
         Log.Write("Gestartet");
 
