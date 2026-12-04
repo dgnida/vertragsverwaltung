@@ -149,6 +149,106 @@ public class AiService(IHttpClientFactory http, SettingsService settings, IDbCon
         return result;
     }
 
+    /// <summary>Datei, die der KI zusätzlich zum Text übergeben wird (PDF oder Bild).</summary>
+    public record AiFile(string FileName, string ContentType, byte[] Data);
+
+    /// <summary>Liest einen Vertrag (bzw. ein Ausweisdokument) aus einem Dokument aus und liefert die Felder als JSON.</summary>
+    public async Task<ContractExtraction> ExtractContractAsync(string fileName, string contentType, byte[] data)
+    {
+        var s = await settings.GetAsync();
+        var key = KeyFor(s) ?? throw new InvalidOperationException($"Kein API-Key für {s.AiProvider} hinterlegt (Einstellungen → KI).");
+        await using var db = await dbf.CreateDbContextAsync();
+        var groups = await db.ContractGroups.AsNoTracking().Include(g => g.SubGroups).Where(g => g.Active).OrderBy(g => g.SortOrder).ToListAsync();
+        var groupList = string.Join("\n", groups.Select(g =>
+            $"- Gruppe id={g.Id} \"{g.Name}\" ({g.Kind}): " + string.Join(", ", g.SubGroups.Where(x => x.Active).Select(x => $"id={x.Id} \"{x.Name}\""))));
+
+        var system = $$"""
+            Du liest Verträge, Versicherungspolicen, Rechnungen mit Vertragsdaten und Ausweisdokumente (Reisepass, Personalausweis,
+            Aufenthaltstitel) aus und lieferst die Vertragsdaten strukturiert. Heute ist {{DateTime.Today:yyyy-MM-dd}}.
+            Ordne den Vertrag einer der vorhandenen Vertragsgruppen/Untergruppen zu (Ids verwenden, sonst null):
+            {{groupList}}
+            Regeln:
+            - Datumsangaben im Format yyyy-MM-dd, unbekannte Werte null. Nichts erfinden.
+            - "partner" ist der Vertragspartner (Anbieter, Versicherer, Handwerksbetrieb, Bank bzw. ausstellende Behörde).
+            - "holder" ist unsere Seite (Kunde, Versicherungsnehmer, Ausweisinhaber).
+            - Kündigungsfrist als Zahl + Einheit (Tage|Wochen|Monate|Jahre). endDate = Ende der ersten Laufzeit bzw. Ablaufdatum des Dokuments.
+            - paymentInterval: Einmalig|Monatlich|Vierteljährlich|Halbjährlich|Jährlich; amount = Betrag pro Intervall (Zahl).
+            - "objects": versicherte/betroffene Objekte (Gebäude, Fahrzeug mit Kennzeichen, Gerät mit Seriennummer, Rufnummer/Anschluss, Person).
+              objectType eine von: {{string.Join(", ", ContractObject.Types)}}.
+            Antworte AUSSCHLIESSLICH mit JSON:
+            {"title":"kurzer Titel","groupId":null,"subGroupId":null,
+             "partner":{"name":null,"street":null,"zip":null,"city":null,"email":null,"phone":null,"website":null},
+             "contractNumber":null,"customerNumber":null,"holder":null,"signedDate":null,"startDate":null,"endDate":null,
+             "minTermMonths":null,"autoRenewal":false,"renewalMonths":null,"noticeValue":null,"noticeUnit":"Monate",
+             "amount":null,"paymentInterval":null,"paymentMethod":null,"cancellationEmail":null,"cancellationAddress":null,
+             "objects":[{"name":"","objectType":"","identifier":null,"manufacturer":null,"model":null,"street":null,"zip":null,"city":null}],
+             "notes":"wichtige weitere Vertragsdetails in 1-5 Sätzen"}
+            """;
+
+        var text = DocumentText(fileName, contentType, data);
+        string answer;
+        if (text != null)
+            answer = await CompleteAsync(s, key, system, $"Dokument „{fileName}“:\n<dokument>\n{(text.Length > 150_000 ? text[..150_000] : text)}\n</dokument>");
+        else
+            answer = await CompleteAsync(s, key, system, $"Lies das beigefügte Dokument „{fileName}“ aus.", new AiFile(fileName, NormalizeMime(contentType, fileName), data));
+
+        var start = answer.IndexOf('{'); var end = answer.LastIndexOf('}');
+        if (start < 0 || end <= start) throw new InvalidOperationException("Die KI hat keine verwertbare Antwort geliefert: " + answer);
+        var json = JsonNode.Parse(answer[start..(end + 1)])!;
+        return ContractExtraction.FromJson(json, groups);
+    }
+
+    static string NormalizeMime(string contentType, string fileName)
+    {
+        var ext = Path.GetExtension(fileName).ToLowerInvariant();
+        return ext switch
+        {
+            ".pdf" => "application/pdf",
+            ".png" => "image/png",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".gif" => "image/gif",
+            ".webp" => "image/webp",
+            _ => contentType
+        };
+    }
+
+    public static bool CanExtract(string fileName, string contentType)
+    {
+        var m = NormalizeMime(contentType, fileName);
+        return m == "application/pdf" || m.StartsWith("image/") || DocumentText(fileName, contentType, Array.Empty<byte>(), probe: true) != null;
+    }
+
+    /// <summary>Textinhalt für textbasierte Formate (txt, eml, html, docx); null = als Datei (PDF/Bild) übergeben.</summary>
+    static string? DocumentText(string fileName, string contentType, byte[] data, bool probe = false)
+    {
+        var ext = Path.GetExtension(fileName).ToLowerInvariant();
+        if (ext is ".txt" or ".csv" or ".md" or ".xml" or ".json" || contentType.StartsWith("text/plain"))
+            return probe ? "" : System.Text.Encoding.UTF8.GetString(data);
+        if (ext is ".htm" or ".html" || contentType.StartsWith("text/html"))
+            return probe ? "" : MailService.HtmlToText(System.Text.Encoding.UTF8.GetString(data));
+        if (ext == ".eml")
+        {
+            if (probe) return "";
+            using var ms = new MemoryStream(data);
+            var m = MimeKit.MimeMessage.Load(ms);
+            return $"Von: {m.From}\nAn: {m.To}\nDatum: {m.Date:g}\nBetreff: {m.Subject}\n\n{m.TextBody ?? MailService.HtmlToText(m.HtmlBody)}";
+        }
+        if (ext == ".docx")
+        {
+            if (probe) return "";
+            using var ms = new MemoryStream(data);
+            using var zip = new System.IO.Compression.ZipArchive(ms);
+            var entry = zip.GetEntry("word/document.xml");
+            if (entry == null) return "";
+            using var r = new StreamReader(entry.Open());
+            var xml = r.ReadToEnd();
+            xml = Regex.Replace(xml, @"</w:p>", "\n");
+            xml = Regex.Replace(xml, @"<w:tab/>", "\t");
+            return System.Net.WebUtility.HtmlDecode(Regex.Replace(xml, "<[^>]+>", ""));
+        }
+        return null;
+    }
+
     /// <summary>Kurzer Verbindungstest mit dem gewählten Anbieter.</summary>
     public async Task<string> TestAsync(AppSettings s, string? key)
     {
@@ -157,45 +257,68 @@ public class AiService(IHttpClientFactory http, SettingsService settings, IDbCon
         return await CompleteAsync(s, key, "Antworte nur mit OK.", "Test");
     }
 
-    async Task<string> CompleteAsync(AppSettings s, string key, string system, string user)
+    async Task<string> CompleteAsync(AppSettings s, string key, string system, string user, AiFile? file = null)
     {
+        var b64 = file == null ? null : Convert.ToBase64String(file.Data);
+        var isPdf = file?.ContentType == "application/pdf";
         HttpRequestMessage req;
         switch (s.AiProvider)
         {
             case AiProvider.Gemini:
                 var gModel = string.IsNullOrWhiteSpace(s.GeminiModel) ? "gemini-2.5-flash" : s.GeminiModel.Trim();
+                var gParts = new JsonArray();
+                if (file != null) gParts.Add(new JsonObject { ["inline_data"] = new JsonObject { ["mime_type"] = file.ContentType, ["data"] = b64 } });
+                gParts.Add(new JsonObject { ["text"] = user });
                 req = new HttpRequestMessage(HttpMethod.Post, $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(gModel)}:generateContent")
                 {
-                    Content = JsonContent.Create(new
+                    Content = JsonContent.Create(new JsonObject
                     {
-                        systemInstruction = new { parts = new[] { new { text = system } } },
-                        contents = new[] { new { role = "user", parts = new[] { new { text = user } } } },
-                        generationConfig = new { maxOutputTokens = 8000, responseMimeType = "application/json" }
+                        ["systemInstruction"] = new JsonObject { ["parts"] = new JsonArray(new JsonObject { ["text"] = system }) },
+                        ["contents"] = new JsonArray(new JsonObject { ["role"] = "user", ["parts"] = gParts }),
+                        ["generationConfig"] = new JsonObject { ["maxOutputTokens"] = 8000, ["responseMimeType"] = "application/json" }
                     })
                 };
                 req.Headers.Add("x-goog-api-key", key);
                 break;
             case AiProvider.OpenAI:
+                JsonNode oContent = user;
+                if (file != null)
+                    oContent = new JsonArray(
+                        isPdf
+                            ? new JsonObject { ["type"] = "file", ["file"] = new JsonObject { ["filename"] = file.FileName, ["file_data"] = $"data:{file.ContentType};base64,{b64}" } }
+                            : new JsonObject { ["type"] = "image_url", ["image_url"] = new JsonObject { ["url"] = $"data:{file.ContentType};base64,{b64}" } },
+                        new JsonObject { ["type"] = "text", ["text"] = user });
                 req = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/chat/completions")
                 {
-                    Content = JsonContent.Create(new
+                    Content = JsonContent.Create(new JsonObject
                     {
-                        model = string.IsNullOrWhiteSpace(s.OpenAiModel) ? "gpt-4.1" : s.OpenAiModel.Trim(),
-                        messages = new[] { new { role = "system", content = system }, new { role = "user", content = user } },
-                        response_format = new { type = "json_object" }
+                        ["model"] = string.IsNullOrWhiteSpace(s.OpenAiModel) ? "gpt-4.1" : s.OpenAiModel.Trim(),
+                        ["messages"] = new JsonArray(
+                            new JsonObject { ["role"] = "system", ["content"] = system },
+                            new JsonObject { ["role"] = "user", ["content"] = oContent }),
+                        ["response_format"] = new JsonObject { ["type"] = "json_object" }
                     })
                 };
                 req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", key);
                 break;
             default:
+                JsonNode aContent = user;
+                if (file != null)
+                    aContent = new JsonArray(
+                        new JsonObject
+                        {
+                            ["type"] = isPdf ? "document" : "image",
+                            ["source"] = new JsonObject { ["type"] = "base64", ["media_type"] = file.ContentType, ["data"] = b64 }
+                        },
+                        new JsonObject { ["type"] = "text", ["text"] = user });
                 req = new HttpRequestMessage(HttpMethod.Post, "https://api.anthropic.com/v1/messages")
                 {
-                    Content = JsonContent.Create(new
+                    Content = JsonContent.Create(new JsonObject
                     {
-                        model = string.IsNullOrWhiteSpace(s.AnthropicModel) ? "claude-sonnet-5-5" : s.AnthropicModel.Trim(),
-                        max_tokens = 4000,
-                        system,
-                        messages = new[] { new { role = "user", content = user } }
+                        ["model"] = string.IsNullOrWhiteSpace(s.AnthropicModel) ? "claude-sonnet-5-5" : s.AnthropicModel.Trim(),
+                        ["max_tokens"] = 4000,
+                        ["system"] = system,
+                        ["messages"] = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = aContent })
                     })
                 };
                 req.Headers.Add("x-api-key", key);
@@ -204,7 +327,7 @@ public class AiService(IHttpClientFactory http, SettingsService settings, IDbCon
         }
 
         var client = http.CreateClient();
-        client.Timeout = TimeSpan.FromSeconds(120);
+        client.Timeout = TimeSpan.FromSeconds(file != null ? 300 : 120);
         var resp = await client.SendAsync(req);
         var raw = await resp.Content.ReadAsStringAsync();
         if (!resp.IsSuccessStatusCode) throw new InvalidOperationException($"{s.AiProvider} API Fehler {(int)resp.StatusCode}: {raw}");

@@ -84,7 +84,7 @@ public class Contact
 
 public enum TicketStatus { Neu, InBearbeitung, Wartend, Erledigt, Geschlossen }
 public enum TicketPriority { Niedrig, Normal, Hoch, Kritisch }
-public enum TicketSource { Manuell, Email, Telefon, Import }
+public enum TicketSource { Manuell, Email, Telefon, Import, Vertrag }
 
 public class Ticket
 {
@@ -105,6 +105,8 @@ public class Ticket
     public DateTime? DueDate { get; set; }
     public DateTime? DueDateEnd { get; set; }
     public double? TimeSpentHours { get; set; }
+    /// <summary>Vertrag, zu dem das Ticket gehört (z.B. Vertragsverlängerung).</summary>
+    public int? ContractId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.Now;
     public DateTime? ClosedAt { get; set; }
     public List<EmailMessage> Emails { get; set; } = new();

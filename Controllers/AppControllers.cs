@@ -100,3 +100,15 @@ public class TicketFileController(IDbContextFactory<ApplicationDbContext> dbf) :
         return f == null ? NotFound() : AttachmentController.Deliver(this, f.Data, f.ContentType, f.FileName, inline);
     }
 }
+
+[Route("api/contractdocs"), Authorize]
+public class ContractDocumentController(IDbContextFactory<ApplicationDbContext> dbf) : Controller
+{
+    [HttpGet("{id:int}")]
+    public async Task<IActionResult> Get(int id, bool inline = false)
+    {
+        await using var db = await dbf.CreateDbContextAsync();
+        var f = await db.ContractDocuments.FindAsync(id);
+        return f == null ? NotFound() : AttachmentController.Deliver(this, f.Data, f.ContentType, f.FileName, inline);
+    }
+}

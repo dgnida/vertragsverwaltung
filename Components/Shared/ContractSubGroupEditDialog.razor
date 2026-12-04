@@ -1,0 +1,77 @@
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject DialogService Dialog
+
+<RadzenTemplateForm TItem="ContractSubGroup" Data="model" Submit="Save">
+    <RadzenRow Gap="1rem">
+        <RadzenColumn Size="12" SizeMD="7">
+            <RadzenFormField Text="Name *" Style="width:100%"><RadzenTextBox Name="Name" @bind-Value="model.Name" Placeholder="z.B. KFZ-Versicherung" /></RadzenFormField>
+            <RadzenRequiredValidator Component="Name" Text="Pflichtfeld" />
+        </RadzenColumn>
+        <RadzenColumn Size="12" SizeMD="5">
+            <RadzenFormField Text="Vertragsgruppe" Style="width:100%">
+                <RadzenDropDown TValue="int" Data="groups" TextProperty="Name" ValueProperty="Id" @bind-Value="model.GroupId" />
+            </RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="12">
+            <RadzenFormField Text="Beschreibung" Style="width:100%"><RadzenTextArea @bind-Value="model.Description" Rows="2" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="12"><RadzenText TextStyle="TextStyle.Subtitle2" class="rz-mb-0">Vorgaben für neue Verträge (leer = Vorgabe der Gruppe)</RadzenText></RadzenColumn>
+        <RadzenColumn Size="6" SizeMD="3">
+            <RadzenFormField Text="Laufzeit (Monate)" Style="width:100%"><RadzenNumeric TValue="int?" @bind-Value="model.DefaultTermMonths" Min="0" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="6" SizeMD="3">
+            <RadzenFormField Text="Verlängerung (Monate)" Style="width:100%"><RadzenNumeric TValue="int?" @bind-Value="model.DefaultRenewalMonths" Min="0" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="6" SizeMD="3">
+            <RadzenFormField Text="Kündigungsfrist" Style="width:100%"><RadzenNumeric TValue="int?" @bind-Value="model.DefaultNoticeValue" Min="0" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="6" SizeMD="3">
+            <RadzenFormField Text="Einheit" Style="width:100%"><RadzenDropDown TValue="PeriodUnit?" Data="@(Enum.GetValues<PeriodUnit>())" @bind-Value="model.DefaultNoticeUnit" AllowClear="true" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="8" SizeMD="6">
+            <RadzenFormField Text="Typische Objektart" Style="width:100%">
+                <RadzenDropDown TValue="string" Data="ContractObject.Types" @bind-Value="model.TypicalObjectType" AllowClear="true" />
+            </RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="4" SizeMD="3">
+            <RadzenFormField Text="Sortierung" Style="width:100%"><RadzenNumeric TValue="int" @bind-Value="model.SortOrder" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="12" SizeMD="3">
+            <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem" class="rz-mt-4">
+                <RadzenSwitch @bind-Value="model.Active" /> <RadzenText class="rz-mb-0">Aktiv</RadzenText>
+            </RadzenStack>
+        </RadzenColumn>
+    </RadzenRow>
+    <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="0.5rem" class="rz-mt-4">
+        <RadzenButton Text="Abbrechen" ButtonStyle="ButtonStyle.Light" Click="@(() => Dialog.Close(null))" />
+        <RadzenButton ButtonType="ButtonType.Submit" Icon="save" Text="Speichern" />
+    </RadzenStack>
+</RadzenTemplateForm>
+
+@code {
+    [Parameter] public int? SubGroupId { get; set; }
+    [Parameter] public int GroupId { get; set; }
+    ContractSubGroup model = new();
+    List<ContractGroup> groups = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        groups = await db.ContractGroups.OrderBy(g => g.SortOrder).ThenBy(g => g.Name).ToListAsync();
+        if (SubGroupId.HasValue) model = await db.ContractSubGroups.AsNoTracking().FirstAsync(g => g.Id == SubGroupId);
+        else
+        {
+            model.GroupId = GroupId;
+            model.SortOrder = (await db.ContractSubGroups.Where(s => s.GroupId == GroupId).MaxAsync(s => (int?)s.SortOrder) ?? 0) + 10;
+        }
+    }
+
+    async Task Save()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        model.Group = null;
+        if (model.Id == 0) db.ContractSubGroups.Add(model); else db.ContractSubGroups.Update(model);
+        await db.SaveChangesAsync();
+        Dialog.Close(model);
+    }
+}

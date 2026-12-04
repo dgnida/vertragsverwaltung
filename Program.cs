@@ -65,7 +65,9 @@ builder.Services.AddScoped<ImportService>();
 builder.Services.AddScoped<GridSettingsService>();
 builder.Services.AddScoped<TicketService>();
 builder.Services.AddScoped<SuggestionRuleService>();
+builder.Services.AddScoped<ContractService>();
 builder.Services.AddHostedService<MailPollingService>();
+builder.Services.AddHostedService<ContractReminderService>();
 
 var app = builder.Build();
 
@@ -75,6 +77,7 @@ using (var scope = app.Services.CreateScope())
     var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
     db.Database.EnsureCreated();
     SchemaUpgrade.Apply(db);
+    ContractService.SeedDefaults(db);
     var roles = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
     foreach (var r in new[] { "Admin", "Support" })
         if (!await roles.RoleExistsAsync(r)) await roles.CreateAsync(new IdentityRole(r));

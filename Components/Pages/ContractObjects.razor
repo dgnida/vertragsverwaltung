@@ -1,0 +1,64 @@
+@page "/objects"
+@inject GridSettingsService GridPrefs
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject DialogService Dialog
+
+<PageTitle>Objekte</PageTitle>
+<RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" Wrap="FlexWrap.Wrap" class="rz-mb-2">
+    <RadzenText TextStyle="TextStyle.H4" class="rz-mb-0">Objekte</RadzenText>
+    <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" AlignItems="AlignItems.Center">
+        <RadzenDropDown TValue="string" Data="ContractObject.Types" @bind-Value="type" AllowClear="true" Placeholder="Alle Objektarten" Style="width:180px" />
+        <RadzenCheckBox @bind-Value="showInactive" Name="inactive" /><RadzenLabel Text="inaktive" Component="inactive" />
+        <RadzenTextBox @bind-Value="search" @oninput="@(e => { search = e.Value?.ToString(); })" Placeholder="Suchen…" Style="width:220px" />
+        <RadzenButton Icon="add" Text="Neues Objekt" Click="New" />
+    </RadzenStack>
+</RadzenStack>
+
+<RadzenDataGrid @bind-Settings="grid.Value" AllowColumnResize="true" Data="Filtered" TItem="Row" AllowSorting="true" AllowPaging="true" PageSize="25" Density="Density.Compact"
+                RowClick="@(a => Edit(a.Data.Id))" Style="cursor:pointer">
+    <Columns>
+        <RadzenDataGridColumn Property="Name" Title="Bezeichnung" />
+        <RadzenDataGridColumn Property="ObjectType" Title="Art" Width="130px" />
+        <RadzenDataGridColumn Property="Identifier" Title="Kennung" Width="180px" />
+        <RadzenDataGridColumn Property="Product" Title="Hersteller / Modell" />
+        <RadzenDataGridColumn Property="Address" Title="Adresse / Standort" />
+        <RadzenDataGridColumn Property="Contracts" Title="Verträge" Width="90px" />
+        <RadzenDataGridColumn Property="Active" Title="Aktiv" Width="80px">
+            <Template Context="r">@(r.Active ? "ja" : "nein")</Template>
+        </RadzenDataGridColumn>
+    </Columns>
+</RadzenDataGrid>
+
+@code {
+    GridState grid = new();
+    record Row(int Id, string Name, string? ObjectType, string? Identifier, string Product, string Address, int Contracts, bool Active);
+    List<Row> rows = new();
+    string? search, type;
+    bool showInactive;
+    IEnumerable<Row> Filtered => rows
+        .Where(r => showInactive || r.Active)
+        .Where(r => type == null || r.ObjectType == type)
+        .Where(r => string.IsNullOrWhiteSpace(search) || $"{r.Name} {r.Identifier} {r.Product} {r.Address}".Contains(search, StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync() { await GridPrefs.LoadAsync(grid, "objects"); await Load(); }
+
+    async Task Load()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        rows = (await db.ContractObjects.OrderBy(o => o.Name).Select(o => new { o, n = o.ContractLinks.Count }).ToListAsync())
+            .Select(x => new Row(x.o.Id, x.o.Name, x.o.ObjectType, x.o.Identifier,
+                string.Join(" ", new[] { x.o.Manufacturer, x.o.Model }.Where(s => !string.IsNullOrWhiteSpace(s))),
+                string.Join(", ", new[] { x.o.Street, $"{x.o.Zip} {x.o.City}".Trim(), x.o.Location }.Where(s => !string.IsNullOrWhiteSpace(s))),
+                x.n, x.o.Active)).ToList();
+    }
+
+    async Task New()
+    {
+        if (await Dialog.OpenAsync<ContractObjectEditDialog>("Neues Objekt", null, new DialogOptions { Width = "820px" }) != null) await Load();
+    }
+
+    async Task Edit(int id)
+    {
+        if (await Dialog.OpenAsync<ContractObjectEditDialog>("Objekt bearbeiten", new Dictionary<string, object?> { ["ObjectId"] = id }, new DialogOptions { Width = "820px" }) != null) await Load();
+    }
+}

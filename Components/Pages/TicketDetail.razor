@@ -119,6 +119,7 @@
                     </RadzenColumn>
                     <RadzenColumn Size="12" SizeMD="6">
                         <RadzenText TextStyle="TextStyle.Caption" class="rz-pt-4">Quelle: @ticket.Source · erstellt @ticket.CreatedAt.ToString("g") @(ticket.ClosedAt != null ? $"· erledigt {ticket.ClosedAt:g}" : "")</RadzenText>
+                        @if (ticket.ContractId != null) { <RadzenLink Path="@($"contracts/{ticket.ContractId}")" Icon="contract" Text="@($"Zum Vertrag V-{ticket.ContractId:00000}")" class="rz-ms-2" /> }
                     </RadzenColumn>
                 </RadzenRow>
             </ChildContent>

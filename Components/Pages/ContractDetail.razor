@@ -1,0 +1,718 @@
+@page "/contracts/new"
+@page "/contracts/{Id:int}"
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject NavigationManager Nav
+@inject DialogService Dialog
+@inject NotificationService Toast
+@inject AiService Ai
+@inject ContractService Contracts
+
+<PageTitle>@(Id == null ? "Neuer Vertrag" : $"{model.Number} {model.Title}")</PageTitle>
+
+@if (!loaded) { <RadzenProgressBar Mode="ProgressBarMode.Indeterminate" /> return; }
+
+<RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" Wrap="FlexWrap.Wrap" class="rz-mb-2">
+    <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem">
+        <RadzenButton Icon="arrow_back" Variant="Variant.Text" Click="@(() => Nav.NavigateTo("contracts"))" />
+        <RadzenIcon Icon="@(SelectedGroup?.Icon ?? "description")" />
+        <RadzenText TextStyle="TextStyle.H4" class="rz-mb-0">@(Id == null ? "Neuer Vertrag" : $"{model.Number} – {model.Title}")</RadzenText>
+        @if (Id != null) { <RadzenBadge BadgeStyle="@StatusStyle" Text="@model.Status.ToString()" /> }
+    </RadzenStack>
+    <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" Wrap="FlexWrap.Wrap">
+        @if (Id != null)
+        {
+            @if (!IsDoc && model.Status != ContractStatus.Gekündigt && model.Status != ContractStatus.Beendet)
+            {
+                <RadzenButton Icon="cancel_schedule_send" Text="Per E-Mail kündigen" ButtonStyle="ButtonStyle.Danger" Variant="Variant.Outlined" Click="Cancel" />
+            }
+            <RadzenButton Icon="autorenew" Text="Ticket Vertragsverlängerung" Variant="Variant.Outlined" Click="CreateTicket" />
+            <RadzenButton Icon="notifications_active" Text="Erinnerung jetzt senden" Variant="Variant.Outlined" IsBusy="busy" Click="SendReminder" />
+            <RadzenButton Icon="delete" ButtonStyle="ButtonStyle.Danger" Variant="Variant.Text" title="Vertrag löschen" Click="Delete" />
+        }
+        <RadzenButton Icon="save" Text="Speichern" Click="Save" IsBusy="saving" />
+    </RadzenStack>
+</RadzenStack>
+
+@if (showAi)
+{
+    <RadzenCard class="rz-mb-4">
+        <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem">
+            <RadzenIcon Icon="document_scanner" />
+            <RadzenText TextStyle="TextStyle.H6" class="rz-mb-0">Vertrag aus Dokument erstellen (KI)</RadzenText>
+        </RadzenStack>
+        @if (!aiConfigured)
+        {
+            <RadzenAlert AlertStyle="AlertStyle.Warning" AllowClose="false" class="rz-mt-2">Keine KI konfiguriert (Einstellungen → KI).</RadzenAlert>
+        }
+        else
+        {
+            <DropZone OnFile="ExtractFromDocument" ShowButton="true" ButtonText="Dokument auswählen" Accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.docx,.txt,.eml,.html" Style="padding:1.25rem;border:2px dashed var(--rz-base-300);text-align:center;margin-top:.5rem">
+                <RadzenText TextStyle="TextStyle.Body2">Vertrag, Police, Rechnung oder Ausweis-Scan hierher ziehen (PDF, Bild, Word, E-Mail). Die KI füllt die Felder aus – bitte danach prüfen.
+                    Das Dokument wird beim Speichern an den Vertrag angehängt.</RadzenText>
+                @if (aiBusy) { <RadzenProgressBar Mode="ProgressBarMode.Indeterminate" Style="height:6px" class="rz-mt-2" /> <RadzenText TextStyle="TextStyle.Caption">KI liest „@aiFile“ …</RadzenText> }
+            </DropZone>
+            @if (extraction != null)
+            {
+                <RadzenAlert AlertStyle="AlertStyle.Info" AllowClose="false" Variant="Variant.Flat" class="rz-mt-2">
+                    Felder aus „@aiFile“ übernommen. Bitte prüfen und speichern.
+                    @if (model.CompanyId == null && extraction.PartnerName != null)
+                    {
+                        <div class="rz-mt-1">Vertragspartner „@extraction.PartnerName“ ist noch nicht als Firma angelegt.
+                            <RadzenButton Text="Firma anlegen" Icon="add_business" Size="ButtonSize.ExtraSmall" Click="CreateCompanyFromExtraction" class="rz-ms-2" /></div>
+                    }
+                </RadzenAlert>
+            }
+        }
+    </RadzenCard>
+}
+
+<RadzenRow Gap="1rem">
+    <RadzenColumn Size="12" SizeLG="8">
+        <RadzenCard class="rz-mb-4">
+            <RadzenText TextStyle="TextStyle.H6">Allgemein</RadzenText>
+            <RadzenRow Gap="1rem">
+                <RadzenColumn Size="12" SizeMD="8">
+                    <RadzenFormField Text="Bezeichnung *" Style="width:100%"><RadzenTextBox @bind-Value="model.Title" Placeholder="z.B. Mobilfunk Max Mustermann, KFZ-Versicherung Golf" /></RadzenFormField>
+                </RadzenColumn>
+                <RadzenColumn Size="12" SizeMD="4">
+                    <RadzenFormField Text="Status" Style="width:100%"><RadzenDropDown TValue="ContractStatus" Data="@(Enum.GetValues<ContractStatus>())" @bind-Value="model.Status" /></RadzenFormField>
+                </RadzenColumn>
+                <RadzenColumn Size="12" SizeMD="6">
+                    <RadzenFormField Text="Vertragsgruppe" Style="width:100%">
+                        <RadzenDropDown TValue="int?" Data="@groups.Where(g => g.Active || g.Id == model.GroupId)" TextProperty="Name" ValueProperty="Id" @bind-Value="model.GroupId" AllowClear="true"
+                                        Change="@(_ => GroupChanged())" />
+                    </RadzenFormField>
+                </RadzenColumn>
+                <RadzenColumn Size="12" SizeMD="6">
+                    <RadzenFormField Text="Untergruppe" Style="width:100%">
+                        <RadzenDropDown TValue="int?" Data="@SubGroupsOfGroup" TextProperty="Name" ValueProperty="Id" @bind-Value="model.SubGroupId" AllowClear="true"
+                                        Disabled="@(model.GroupId == null)" Change="@(_ => SubGroupChanged())" />
+                    </RadzenFormField>
+                </RadzenColumn>
+                <RadzenColumn Size="12" SizeMD="6">
+                    <RadzenFormField Text="@(IsDoc ? "Ausstellende Stelle" : "Vertragspartner (Firma)")" Style="width:100%">
+                        <RadzenDropDown TValue="int?" Data="companies" TextProperty="Name" ValueProperty="Id" @bind-Value="model.CompanyId" AllowClear="true" AllowFiltering="true"
+                                        FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" FilterOperator="StringFilterOperator.Contains" Change="@(_ => CompanyChanged())" />
+                    </RadzenFormField>
+                </RadzenColumn>
+                <RadzenColumn Size="10" SizeMD="5">
+                    <RadzenFormField Text="Ansprechpartner" Style="width:100%">
+                        <RadzenDropDown TValue="int?" Data="@contacts.Where(c => c.CompanyId == model.CompanyId)" TextProperty="FullName" ValueProperty="Id" @bind-Value="model.ContactId" AllowClear="true" Disabled="@(model.CompanyId == null)" />
+                    </RadzenFormField>
+                </RadzenColumn>
+                <RadzenColumn Size="2" SizeMD="1">
+                    <RadzenButton Icon="add_business" Variant="Variant.Text" title="Neue Firma anlegen" Click="NewCompany" class="rz-mt-3" />
+                </RadzenColumn>
+                <RadzenColumn Size="12" SizeMD="4">
+                    <RadzenFormField Text="@(IsDoc ? "Dokumentnummer" : "Vertrags-/Policennummer")" Style="width:100%"><RadzenTextBox @bind-Value="model.ContractNumber" /></RadzenFormField>
+                </RadzenColumn>
+                <RadzenColumn Size="12" SizeMD="4">
+                    <RadzenFormField Text="Kundennummer" Style="width:100%"><RadzenTextBox @bind-Value="model.CustomerNumber" /></RadzenFormField>
+                </RadzenColumn>
+                <RadzenColumn Size="12" SizeMD="4">
+                    <RadzenFormField Text="@(IsDoc ? "Inhaber" : "Vertragsinhaber / VN")" Style="width:100%"><RadzenTextBox @bind-Value="model.Holder" /></RadzenFormField>
+                </RadzenColumn>
+                <RadzenColumn Size="12">
+                    <RadzenFormField Text="Objekte" Style="width:100%">
+                        <RadzenDropDown TValue="IEnumerable<int>" Data="objects" TextProperty="Label" ValueProperty="Id" @bind-Value="objectIds" Multiple="true" Chips="true"
+                                        AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" FilterOperator="StringFilterOperator.Contains" Placeholder="Gebäude, Fahrzeug, Hardware … zuordnen" />
+                    </RadzenFormField>
+                    <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" Wrap="FlexWrap.Wrap" AlignItems="AlignItems.Center" class="rz-mt-1">
+                        <RadzenButton Icon="add" Text="Neues Objekt" Size="ButtonSize.ExtraSmall" Variant="Variant.Outlined" Click="@(() => NewObject(null))" />
+                        @foreach (var o in suggestedObjects)
+                        {
+                            <RadzenButton Icon="add_circle" Text="@($"{o.Name}{(o.Identifier != null ? $" ({o.Identifier})" : "")}")" title="Von der KI erkannt – als Objekt anlegen und zuordnen"
+                                          Size="ButtonSize.ExtraSmall" ButtonStyle="ButtonStyle.Info" Variant="Variant.Flat" Click="@(() => NewObject(o))" />
+                        }
+                    </RadzenStack>
+                </RadzenColumn>
+            </RadzenRow>
+        </RadzenCard>
+
+        <RadzenCard class="rz-mb-4">
+            <RadzenText TextStyle="TextStyle.H6">@(IsDoc ? "Gültigkeit" : "Laufzeit & Kündigung")</RadzenText>
+            <RadzenRow Gap="1rem">
+                @if (!IsDoc)
+                {
+                    <RadzenColumn Size="6" SizeMD="3">
+                        <RadzenFormField Text="Abgeschlossen am" Style="width:100%"><RadzenDatePicker TValue="DateTime?" @bind-Value="model.SignedDate" DateFormat="dd.MM.yyyy" /></RadzenFormField>
+                    </RadzenColumn>
+                }
+                <RadzenColumn Size="6" SizeMD="3">
+                    <RadzenFormField Text="@(IsDoc ? "Ausgestellt am" : "Vertragsbeginn")" Style="width:100%"><RadzenDatePicker TValue="DateTime?" @bind-Value="model.StartDate" DateFormat="dd.MM.yyyy" /></RadzenFormField>
+                </RadzenColumn>
+                @if (!IsDoc)
+                {
+                    <RadzenColumn Size="6" SizeMD="3">
+                        <RadzenFormField Text="Mindestlaufzeit (Monate)" Style="width:100%"><RadzenNumeric TValue="int?" @bind-Value="model.MinTermMonths" Min="0" /></RadzenFormField>
+                    </RadzenColumn>
+                }
+                <RadzenColumn Size="6" SizeMD="3">
+                    <RadzenFormField Text="@(IsDoc ? "Gültig bis" : "Vertragsende (1. Laufzeit)")" Style="width:100%"><RadzenDatePicker TValue="DateTime?" @bind-Value="model.EndDate" DateFormat="dd.MM.yyyy" /></RadzenFormField>
+                </RadzenColumn>
+                @if (!IsDoc)
+                {
+                    <RadzenColumn Size="6" SizeMD="3">
+                        <RadzenFormField Text="Kündigungsfrist" Style="width:100%"><RadzenNumeric TValue="int?" @bind-Value="model.NoticeValue" Min="0" /></RadzenFormField>
+                    </RadzenColumn>
+                    <RadzenColumn Size="6" SizeMD="3">
+                        <RadzenFormField Text="Einheit" Style="width:100%"><RadzenDropDown TValue="PeriodUnit" Data="@(Enum.GetValues<PeriodUnit>())" @bind-Value="model.NoticeUnit" /></RadzenFormField>
+                    </RadzenColumn>
+                    <RadzenColumn Size="6" SizeMD="3">
+                        <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem" class="rz-mt-4">
+                            <RadzenSwitch @bind-Value="model.AutoRenewal" /> <RadzenText class="rz-mb-0">Verlängert sich automatisch</RadzenText>
+                        </RadzenStack>
+                    </RadzenColumn>
+                    <RadzenColumn Size="6" SizeMD="3">
+                        <RadzenFormField Text="um (Monate)" Style="width:100%"><RadzenNumeric TValue="int?" @bind-Value="model.RenewalMonths" Min="1" Disabled="@(!model.AutoRenewal)" /></RadzenFormField>
+                    </RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="6">
+                        <RadzenFormField Text="Kündigung per E-Mail an" Style="width:100%"><RadzenTextBox @bind-Value="model.CancellationEmail" Placeholder="kuendigung@anbieter.de" /></RadzenFormField>
+                    </RadzenColumn>
+                    <RadzenColumn Size="12" SizeMD="6">
+                        <RadzenFormField Text="Kündigungsanschrift (Post)" Style="width:100%"><RadzenTextBox @bind-Value="model.CancellationAddress" /></RadzenFormField>
+                    </RadzenColumn>
+                    @if (model.Status is ContractStatus.Gekündigt or ContractStatus.Beendet || model.CancelledAt != null)
+                    {
+                        <RadzenColumn Size="6" SizeMD="4">
+                            <RadzenFormField Text="Gekündigt am" Style="width:100%"><RadzenDatePicker TValue="DateTime?" @bind-Value="model.CancelledAt" DateFormat="dd.MM.yyyy" /></RadzenFormField>
+                        </RadzenColumn>
+                        <RadzenColumn Size="6" SizeMD="4">
+                            <RadzenFormField Text="Wirksam zum" Style="width:100%"><RadzenDatePicker TValue="DateTime?" @bind-Value="model.CancellationEffectiveDate" DateFormat="dd.MM.yyyy" /></RadzenFormField>
+                        </RadzenColumn>
+                        <RadzenColumn Size="12" SizeMD="4">
+                            <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem" class="rz-mt-4">
+                                <RadzenSwitch @bind-Value="model.CancellationConfirmed" /> <RadzenText class="rz-mb-0">Kündigung bestätigt</RadzenText>
+                            </RadzenStack>
+                        </RadzenColumn>
+                    }
+                }
+            </RadzenRow>
+        </RadzenCard>
+
+        @if (!IsDoc)
+        {
+            <RadzenCard class="rz-mb-4">
+                <RadzenText TextStyle="TextStyle.H6">Kosten</RadzenText>
+                <RadzenRow Gap="1rem">
+                    <RadzenColumn Size="6" SizeMD="3">
+                        <RadzenFormField Text="Betrag (€)" Style="width:100%"><RadzenNumeric TValue="decimal?" @bind-Value="model.Amount" Format="N2" /></RadzenFormField>
+                    </RadzenColumn>
+                    <RadzenColumn Size="6" SizeMD="3">
+                        <RadzenFormField Text="Zahlweise" Style="width:100%"><RadzenDropDown TValue="PaymentInterval" Data="@(Enum.GetValues<PaymentInterval>())" @bind-Value="model.PaymentInterval" /></RadzenFormField>
+                    </RadzenColumn>
+                    <RadzenColumn Size="6" SizeMD="3">
+                        <RadzenFormField Text="Zahlungsart" Style="width:100%"><RadzenTextBox @bind-Value="model.PaymentMethod" Placeholder="Lastschrift, Rechnung …" /></RadzenFormField>
+                    </RadzenColumn>
+                    <RadzenColumn Size="6" SizeMD="3">
+                        <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0 rz-mt-2">Kosten pro Jahr</RadzenText>
+                        <RadzenText TextStyle="TextStyle.Subtitle1">@(model.YearlyCost?.ToString("N2") ?? "–") €</RadzenText>
+                    </RadzenColumn>
+                </RadzenRow>
+            </RadzenCard>
+        }
+
+        <RadzenCard class="rz-mb-4">
+            <RadzenText TextStyle="TextStyle.H6">Erinnerung @(IsDoc ? "vor Ablauf" : "vor Ablauf der Kündigungsfrist")</RadzenText>
+            <RadzenRow Gap="1rem">
+                <RadzenColumn Size="12" SizeMD="4">
+                    <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem" class="rz-mt-3">
+                        <RadzenSwitch @bind-Value="model.ReminderEnabled" /> <RadzenText class="rz-mb-0">Automatisch erinnern</RadzenText>
+                    </RadzenStack>
+                </RadzenColumn>
+                <RadzenColumn Size="6" SizeMD="4">
+                    <RadzenFormField Text="Tage vorher" Style="width:100%"><RadzenNumeric TValue="int" @bind-Value="model.ReminderDaysBefore" Min="0" Max="730" Disabled="@(!model.ReminderEnabled)" /></RadzenFormField>
+                </RadzenColumn>
+                <RadzenColumn Size="6" SizeMD="4">
+                    <RadzenFormField Text="Verantwortlich" Style="width:100%">
+                        <RadzenDropDown TValue="string" Data="users" TextProperty="Name" ValueProperty="Id" @bind-Value="model.ResponsibleUserId" AllowClear="true" />
+                    </RadzenFormField>
+                </RadzenColumn>
+                <RadzenColumn Size="12" SizeMD="8">
+                    <RadzenFormField Text="E-Mail an (; getrennt, leer = Verantwortlicher)" Style="width:100%"><RadzenTextBox @bind-Value="model.ReminderRecipients" Disabled="@(!model.ReminderEnabled)" /></RadzenFormField>
+                </RadzenColumn>
+                <RadzenColumn Size="12" SizeMD="4">
+                    <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem" class="rz-mt-3">
+                        <RadzenSwitch @bind-Value="model.ReminderCreatesTicket" Disabled="@(!model.ReminderEnabled)" /> <RadzenText class="rz-mb-0">Ticket „Vertragsverlängerung“ anlegen</RadzenText>
+                    </RadzenStack>
+                </RadzenColumn>
+            </RadzenRow>
+        </RadzenCard>
+
+        <RadzenCard class="rz-mb-4">
+            <RadzenFormField Text="Notizen" Style="width:100%"><RadzenTextArea @bind-Value="model.Notes" Rows="4" /></RadzenFormField>
+        </RadzenCard>
+    </RadzenColumn>
+
+    <RadzenColumn Size="12" SizeLG="4">
+        <RadzenCard class="rz-mb-4">
+            <RadzenText TextStyle="TextStyle.H6">Fristen</RadzenText>
+            @{ var termEnd = model.CurrentTermEnd(); var deadline = model.NoticeDeadline(); var remind = model.ReminderDate(); }
+            <table class="qhd-facts">
+                <tr><td>@(IsDoc ? "Gültig bis" : "Aktuelles Laufzeitende")</td><td><b>@(termEnd?.ToString("dd.MM.yyyy") ?? "–")</b></td></tr>
+                @if (!IsDoc)
+                {
+                    <tr><td>Kündigungsfrist</td><td>@model.NoticeText</td></tr>
+                    <tr><td>Kündigen bis spätestens</td><td><b style="@DeadlineStyle(deadline)">@(deadline?.ToString("dd.MM.yyyy") ?? "–")</b> @DaysText(deadline)</td></tr>
+                }
+                <tr><td>Erinnerung am</td><td>@(model.ReminderEnabled ? remind?.ToString("dd.MM.yyyy") ?? "–" : "aus")</td></tr>
+                @if (model.ReminderSentAt != null)
+                {
+                    <tr><td>Zuletzt erinnert</td><td>@model.ReminderSentAt.Value.ToString("g")</td></tr>
+                }
+            </table>
+            @if (!string.IsNullOrEmpty(model.ReminderLastError))
+            {
+                <RadzenAlert AlertStyle="AlertStyle.Danger" AllowClose="false" Size="AlertSize.Small" class="rz-mt-2">@model.ReminderLastError</RadzenAlert>
+            }
+            @if (model.EndDate == null && !(model.StartDate != null && model.MinTermMonths > 0))
+            {
+                <RadzenText TextStyle="TextStyle.Caption" class="rz-mt-2">Ohne Vertragsende (oder Beginn + Mindestlaufzeit) kann keine Frist berechnet werden.</RadzenText>
+            }
+        </RadzenCard>
+
+        <DropZone OnFile="AddDocument">
+            <RadzenCard class="rz-mb-4">
+                <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center">
+                    <RadzenText TextStyle="TextStyle.H6" class="rz-mb-0">Dokumente (@(docs.Count + pending.Count))</RadzenText>
+                    <label class="rz-button rz-button-sm rz-variant-outlined rz-primary rz-shade-default" style="cursor:pointer" title="Dokumente an den Vertrag anhängen">
+                        <span class="rz-button-box"><i class="notranslate rz-button-icon-left rzi">attach_file</i><span class="rz-button-text">Anhängen</span></span>
+                        <InputFile OnChange="PickDocuments" multiple style="display:none" />
+                    </label>
+                </RadzenStack>
+                <RadzenText TextStyle="TextStyle.Caption">Dateien können auch hierher gezogen werden.</RadzenText>
+                @foreach (var p in pending)
+                {
+                    <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.25rem" class="rz-mt-1">
+                        <RadzenIcon Icon="schedule" title="wird beim Speichern angehängt" />
+                        <span style="flex:1;overflow:hidden;text-overflow:ellipsis">@p.File.FileName</span>
+                        @if (p.IsSource) { <RadzenBadge Text="Quelle" BadgeStyle="BadgeStyle.Info" /> }
+                        <RadzenButton Icon="close" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" Click="@(() => pending.Remove(p))" />
+                    </RadzenStack>
+                }
+                @foreach (var f in docs)
+                {
+                    var url = $"api/contractdocs/{f.Id}";
+                    <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.25rem" class="rz-mt-1">
+                        @if (FilePreviewDialog.CanPreview(f.ContentType, f.FileName))
+                        {
+                            <a href="javascript:void(0)" class="rz-link" style="flex:1;overflow:hidden;text-overflow:ellipsis" title="@(f.Description ?? "Vorschau")" @onclick="@(() => Preview(f))">
+                                <RadzenIcon Icon="@(FilePreviewDialog.IsImageType(f.ContentType, f.FileName) ? "image" : "visibility")" /> @f.FileName</a>
+                        }
+                        else
+                        {
+                            <RadzenLink Path="@url" Target="_blank" Text="@f.FileName" Icon="description" Style="flex:1;overflow:hidden;text-overflow:ellipsis" />
+                        }
+                        @if (f.IsSource) { <RadzenBadge Text="Quelle" BadgeStyle="BadgeStyle.Info" title="Vertrag wurde aus diesem Dokument erstellt" /> }
+                        <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0" title="@($"{f.CreatedAt:g}")">@FormatSize(f.Size)</RadzenText>
+                        <RadzenLink Path="@url" Target="_blank" Icon="download" title="Herunterladen" />
+                        <RadzenButton Icon="delete" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" ButtonStyle="ButtonStyle.Danger" title="Dokument entfernen" Click="@(() => DeleteDocument(f))" />
+                    </RadzenStack>
+                }
+            </RadzenCard>
+        </DropZone>
+
+        @if (Id != null)
+        {
+            <RadzenCard class="rz-mb-4">
+                <RadzenText TextStyle="TextStyle.H6">Tickets (@tickets.Count)</RadzenText>
+                @if (tickets.Count == 0) { <RadzenText TextStyle="TextStyle.Caption">Noch keine Tickets zu diesem Vertrag.</RadzenText> }
+                @foreach (var t in tickets)
+                {
+                    <div class="rz-mt-1">
+                        <RadzenLink Path="@($"tickets/{t.Id}")" Text="@($"{t.Number} {t.Title}")" />
+                        <RadzenText TextStyle="TextStyle.Caption" Style="display:inline"> · @t.Status · @t.CreatedAt.ToString("d")</RadzenText>
+                    </div>
+                }
+            </RadzenCard>
+            <RadzenText TextStyle="TextStyle.Caption">Angelegt @model.CreatedAt.ToString("g") · geändert @model.UpdatedAt.ToString("g")</RadzenText>
+        }
+    </RadzenColumn>
+</RadzenRow>
+
+@code {
+    [Parameter] public int? Id { get; set; }
+    [CascadingParameter] Task<AuthenticationState> AuthState { get; set; }
+
+    record ObjOption(int Id, string Label);
+    record PendingDoc(DraftAttachment File, bool IsSource);
+
+    Contract model = new();
+    bool loaded, saving, busy, showAi, aiConfigured, aiBusy;
+    string? userId, aiFile;
+    List<ContractGroup> groups = new();
+    List<Company> companies = new();
+    List<Contact> contacts = new();
+    List<ApplicationUser> users = new();
+    List<ObjOption> objects = new();
+    IEnumerable<int> objectIds = new List<int>();
+    List<ContractDocument> docs = new();
+    List<PendingDoc> pending = new();
+    List<Ticket> tickets = new();
+    List<ContractObject> suggestedObjects = new();
+    ContractExtraction? extraction;
+
+    ContractGroup? SelectedGroup => groups.FirstOrDefault(g => g.Id == model.GroupId);
+    ContractSubGroup? SelectedSub => SelectedGroup?.SubGroups.FirstOrDefault(s => s.Id == model.SubGroupId);
+    IEnumerable<ContractSubGroup> SubGroupsOfGroup => SelectedGroup?.SubGroups.Where(s => s.Active || s.Id == model.SubGroupId).OrderBy(s => s.SortOrder).ThenBy(s => s.Name) ?? Enumerable.Empty<ContractSubGroup>();
+    bool IsDoc => SelectedGroup?.Kind == ContractKind.Dokument;
+
+    BadgeStyle StatusStyle => model.Status switch
+    {
+        ContractStatus.Aktiv => BadgeStyle.Success, ContractStatus.Gekündigt => BadgeStyle.Warning,
+        ContractStatus.Beendet => BadgeStyle.Light, _ => BadgeStyle.Info
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        loaded = false;
+        userId = (await AuthState).User.UserId();
+        var q = System.Web.HttpUtility.ParseQueryString(new Uri(Nav.Uri).Query);
+        showAi = Id == null || q["ai"] == "1";
+        aiConfigured = await Ai.IsConfiguredAsync();
+        extraction = null; suggestedObjects = new(); pending = new();
+        await using var db = await DbFactory.CreateDbContextAsync();
+        groups = await db.ContractGroups.Include(g => g.SubGroups).OrderBy(g => g.SortOrder).ThenBy(g => g.Name).ToListAsync();
+        users = await db.Users.OrderBy(u => u.DisplayName).ToListAsync();
+        await LoadLookups(db);
+        if (Id == null)
+        {
+            model = new Contract { ResponsibleUserId = userId };
+            objectIds = new List<int>();
+            docs = new(); tickets = new();
+        }
+        else
+        {
+            var c = await db.Contracts.AsNoTracking().Include(x => x.ObjectLinks).FirstOrDefaultAsync(x => x.Id == Id);
+            if (c == null) { Nav.NavigateTo("contracts"); return; }
+            model = c;
+            objectIds = c.ObjectLinks.Select(l => l.ObjectId).ToList();
+            model.ObjectLinks = new();
+            await LoadDocs(db);
+            tickets = await db.Tickets.AsNoTracking().Where(t => t.ContractId == Id).OrderByDescending(t => t.CreatedAt).ToListAsync();
+        }
+        model.Group = SelectedGroup;
+        loaded = true;
+    }
+
+    async Task LoadLookups(ApplicationDbContext db)
+    {
+        companies = await db.Companies.AsNoTracking().OrderBy(c => c.Name).ToListAsync();
+        contacts = await db.Contacts.AsNoTracking().OrderBy(c => c.LastName).ToListAsync();
+        objects = (await db.ContractObjects.AsNoTracking().OrderBy(o => o.Name).ToListAsync())
+            .Where(o => o.Active || objectIds.Contains(o.Id))
+            .Select(o => new ObjOption(o.Id, $"{o.Name}{(o.ObjectType != null ? $" · {o.ObjectType}" : "")}{(o.Identifier != null ? $" · {o.Identifier}" : "")}")).ToList();
+    }
+
+    async Task LoadDocs(ApplicationDbContext db) =>
+        docs = await db.ContractDocuments.AsNoTracking().Where(d => d.ContractId == Id).OrderByDescending(d => d.CreatedAt)
+            .Select(d => new ContractDocument { Id = d.Id, ContractId = d.ContractId, FileName = d.FileName, ContentType = d.ContentType, Size = d.Size, Description = d.Description, IsSource = d.IsSource, CreatedAt = d.CreatedAt })
+            .ToListAsync();
+
+    void GroupChanged()
+    {
+        model.Group = SelectedGroup;
+        if (model.SubGroupId != null && SelectedSub == null) model.SubGroupId = null;
+        var g = SelectedGroup;
+        if (g == null) return;
+        if (model.NoticeValue == null && g.DefaultNoticeValue != null) { model.NoticeValue = g.DefaultNoticeValue; model.NoticeUnit = g.DefaultNoticeUnit; }
+        if (Id == null && g.DefaultReminderDays != null) model.ReminderDaysBefore = g.DefaultReminderDays.Value;
+        if (g.Kind == ContractKind.Dokument) { model.AutoRenewal = false; model.ReminderCreatesTicket = true; }
+    }
+
+    void SubGroupChanged()
+    {
+        var s = SelectedSub;
+        if (s == null) return;
+        if (string.IsNullOrWhiteSpace(model.Title)) model.Title = s.Name;
+        if (model.MinTermMonths == null && s.DefaultTermMonths != null && !IsDoc) model.MinTermMonths = s.DefaultTermMonths;
+        if (s.DefaultRenewalMonths != null && !IsDoc) { model.AutoRenewal = true; model.RenewalMonths = s.DefaultRenewalMonths; }
+        if (s.DefaultNoticeValue != null) { model.NoticeValue = s.DefaultNoticeValue; model.NoticeUnit = s.DefaultNoticeUnit ?? model.NoticeUnit; }
+        if (Id == null && model.EndDate == null && model.StartDate != null && s.DefaultTermMonths != null)
+            model.EndDate = model.StartDate.Value.AddMonths(s.DefaultTermMonths.Value).AddDays(-1);
+    }
+
+    void CompanyChanged()
+    {
+        if (model.ContactId != null && contacts.FirstOrDefault(c => c.Id == model.ContactId)?.CompanyId != model.CompanyId) model.ContactId = null;
+        var comp = companies.FirstOrDefault(c => c.Id == model.CompanyId);
+        if (comp?.DefaultContactId != null && model.ContactId == null) model.ContactId = comp.DefaultContactId;
+    }
+
+    static string FormatSize(long b) => b >= 1024 * 1024 ? $"{b / 1024d / 1024:0.0} MB" : $"{Math.Max(1, b / 1024)} KB";
+
+    static string DeadlineStyle(DateTime? d)
+    {
+        if (d == null) return "";
+        var days = (d.Value - DateTime.Today).TotalDays;
+        return days < 0 ? "opacity:.6" : days <= 14 ? "color:var(--rz-danger)" : days <= 60 ? "color:var(--rz-warning-dark)" : "";
+    }
+
+    static string DaysText(DateTime? d)
+    {
+        if (d == null) return "";
+        var days = (int)(d.Value - DateTime.Today).TotalDays;
+        return days < 0 ? "(abgelaufen)" : days == 0 ? "(heute)" : $"(in {days} Tagen)";
+    }
+
+    async Task<bool> Save()
+    {
+        if (string.IsNullOrWhiteSpace(model.Title))
+        {
+            Toast.Notify(NotificationSeverity.Warning, "Bezeichnung fehlt", "Bitte eine Bezeichnung für den Vertrag eingeben.");
+            return false;
+        }
+        saving = true;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var isNew = model.Id == 0;
+            Contract e;
+            if (isNew)
+            {
+                e = new Contract();
+                db.Contracts.Add(e);
+            }
+            else e = await db.Contracts.Include(x => x.ObjectLinks).FirstAsync(x => x.Id == model.Id);
+            var links = e.ObjectLinks;
+            var created = e.CreatedAt;
+            db.Entry(e).CurrentValues.SetValues(model);
+            if (!isNew) e.CreatedAt = created;
+            e.UpdatedAt = DateTime.Now;
+            // Frist geändert -> erneut erinnern
+            if (e.ReminderSentForDeadline != null && e.ReminderSentForDeadline != model.NoticeDeadline()?.Date) e.ReminderSentForDeadline = null;
+
+            var wanted = objectIds.ToHashSet();
+            links.RemoveAll(l => !wanted.Contains(l.ObjectId));
+            foreach (var oid in wanted.Where(o => links.All(l => l.ObjectId != o))) links.Add(new ContractObjectLink { ObjectId = oid });
+            await db.SaveChangesAsync();
+
+            foreach (var p in pending)
+                db.ContractDocuments.Add(new ContractDocument
+                {
+                    ContractId = e.Id, FileName = p.File.FileName, ContentType = p.File.ContentType, Data = p.File.Data, Size = p.File.Data.LongLength,
+                    IsSource = p.IsSource, Description = p.IsSource ? "Vertrag per KI aus diesem Dokument erstellt" : null, UserId = userId
+                });
+            await db.SaveChangesAsync();
+            pending.Clear();
+            Toast.Notify(NotificationSeverity.Success, "Gespeichert", $"{e.Number} {e.Title}");
+            if (isNew) Nav.NavigateTo($"contracts/{e.Id}");
+            else
+            {
+                model.UpdatedAt = e.UpdatedAt;
+                model.ReminderSentForDeadline = e.ReminderSentForDeadline;
+                await LoadDocs(db);
+            }
+            return true;
+        }
+        catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "Speichern fehlgeschlagen", ex.Message); return false; }
+        finally { saving = false; }
+    }
+
+    // ---- KI: Vertrag aus Dokument ----
+    async Task ExtractFromDocument(DraftAttachment a)
+    {
+        if (!AiService.CanExtract(a.FileName, a.ContentType))
+        {
+            Toast.Notify(NotificationSeverity.Warning, "Format nicht unterstützt", "Bitte PDF, Bild, Word (.docx), Text oder E-Mail (.eml) verwenden.");
+            return;
+        }
+        aiBusy = true; aiFile = a.FileName; StateHasChanged();
+        try
+        {
+            var x = await Ai.ExtractContractAsync(a.FileName, a.ContentType, a.Data);
+            ApplyExtraction(x);
+            extraction = x;
+            pending.RemoveAll(p => p.IsSource);
+            pending.Insert(0, new PendingDoc(a, true));
+            if (Id != null) await Save();
+        }
+        catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "KI-Auswertung fehlgeschlagen", ex.Message, 15000); }
+        finally { aiBusy = false; }
+    }
+
+    void ApplyExtraction(ContractExtraction x)
+    {
+        static T? Pick<T>(T? cur, T? val) => val ?? cur;
+        if (x.GroupId != null) { model.GroupId = x.GroupId; model.Group = SelectedGroup; }
+        if (x.SubGroupId != null) model.SubGroupId = x.SubGroupId;
+        GroupChanged();
+        SubGroupChanged();
+        model.Title = x.Title ?? model.Title;
+        model.ContractNumber = Pick(model.ContractNumber, x.ContractNumber);
+        model.CustomerNumber = Pick(model.CustomerNumber, x.CustomerNumber);
+        model.Holder = Pick(model.Holder, x.Holder);
+        model.SignedDate = Pick(model.SignedDate, x.SignedDate);
+        model.StartDate = Pick(model.StartDate, x.StartDate);
+        model.EndDate = Pick(model.EndDate, x.EndDate);
+        model.MinTermMonths = Pick(model.MinTermMonths, x.MinTermMonths);
+        if (x.AutoRenewal) { model.AutoRenewal = true; model.RenewalMonths = x.RenewalMonths ?? model.RenewalMonths; }
+        if (x.NoticeValue != null) { model.NoticeValue = x.NoticeValue; model.NoticeUnit = x.NoticeUnit; }
+        model.Amount = Pick(model.Amount, x.Amount);
+        if (x.PaymentInterval != null) model.PaymentInterval = x.PaymentInterval.Value;
+        model.PaymentMethod = Pick(model.PaymentMethod, x.PaymentMethod);
+        model.CancellationEmail = Pick(model.CancellationEmail, x.CancellationEmail);
+        model.CancellationAddress = Pick(model.CancellationAddress, x.CancellationAddress);
+        if (!string.IsNullOrWhiteSpace(x.Notes)) model.Notes = string.IsNullOrWhiteSpace(model.Notes) ? x.Notes : model.Notes + "\n" + x.Notes;
+
+        // Vertragspartner: vorhandene Firma suchen (Name oder E-Mail-Domäne)
+        if (model.CompanyId == null && x.PartnerName != null)
+        {
+            var name = x.PartnerName.ToLowerInvariant();
+            var domain = (x.PartnerEmail ?? x.CancellationEmail)?.Split('@').LastOrDefault()?.ToLowerInvariant();
+            var comp = companies.FirstOrDefault(c => c.Name.Equals(x.PartnerName, StringComparison.OrdinalIgnoreCase))
+                ?? companies.FirstOrDefault(c => domain != null && (c.Domains ?? "").Split(';').Contains(domain))
+                ?? companies.FirstOrDefault(c => c.Name.Length >= 4 && (name.Contains(c.Name.ToLowerInvariant()) || c.Name.ToLowerInvariant().Contains(name)));
+            if (comp != null) { model.CompanyId = comp.Id; CompanyChanged(); }
+        }
+
+        // Objekte: vorhandene zuordnen, neue vorschlagen
+        suggestedObjects = new();
+        var ids = objectIds.ToList();
+        foreach (var o in x.Objects)
+        {
+            var match = objects.FirstOrDefault(opt => (o.Identifier != null && opt.Label.Contains(o.Identifier, StringComparison.OrdinalIgnoreCase))
+                                                      || opt.Label.StartsWith(o.Name + " ·", StringComparison.OrdinalIgnoreCase) || opt.Label == o.Name);
+            if (match != null) { if (!ids.Contains(match.Id)) ids.Add(match.Id); }
+            else suggestedObjects.Add(o);
+        }
+        objectIds = ids;
+    }
+
+    async Task CreateCompanyFromExtraction()
+    {
+        var x = extraction!;
+        var domain = (x.PartnerEmail ?? x.CancellationEmail)?.Split('@').LastOrDefault()?.ToLowerInvariant();
+        var prefill = new Company
+        {
+            Name = x.PartnerName ?? "", Street = x.PartnerStreet, Zip = x.PartnerZip, City = x.PartnerCity, Phone = x.PartnerPhone,
+            Website = x.PartnerWebsite, Domains = domain
+        };
+        await OpenCompanyDialog(prefill);
+    }
+
+    Task NewCompany() => OpenCompanyDialog(null);
+
+    async Task OpenCompanyDialog(Company? prefill)
+    {
+        var r = await Dialog.OpenAsync<CompanyEditDialog>("Neue Firma", new Dictionary<string, object?> { ["Prefill"] = prefill }, new DialogOptions { Width = "760px" });
+        if (r is Company c)
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            await LoadLookups(db);
+            model.CompanyId = c.Id;
+            CompanyChanged();
+        }
+    }
+
+    async Task NewObject(ContractObject? prefill)
+    {
+        prefill ??= new ContractObject { ObjectType = SelectedSub?.TypicalObjectType };
+        var r = await Dialog.OpenAsync<ContractObjectEditDialog>("Neues Objekt", new Dictionary<string, object?> { ["Prefill"] = prefill }, new DialogOptions { Width = "820px" });
+        if (r is ContractObject o)
+        {
+            suggestedObjects.Remove(prefill);
+            objectIds = objectIds.Append(o.Id).ToList();
+            await using var db = await DbFactory.CreateDbContextAsync();
+            await LoadLookups(db);
+        }
+    }
+
+    // ---- Dokumente ----
+    async Task AddDocument(DraftAttachment a)
+    {
+        if (Id == null) { pending.Add(new PendingDoc(a, false)); StateHasChanged(); return; }
+        await using var db = await DbFactory.CreateDbContextAsync();
+        db.ContractDocuments.Add(new ContractDocument { ContractId = Id.Value, FileName = a.FileName, ContentType = a.ContentType, Data = a.Data, Size = a.Data.LongLength, UserId = userId });
+        await db.SaveChangesAsync();
+        await LoadDocs(db);
+        StateHasChanged();
+    }
+
+    async Task PickDocuments(InputFileChangeEventArgs e)
+    {
+        try
+        {
+            foreach (var f in e.GetMultipleFiles(20))
+            {
+                using var ms = new MemoryStream();
+                await f.OpenReadStream(50 * 1024 * 1024).CopyToAsync(ms);
+                await AddDocument(new DraftAttachment { FileName = f.Name, ContentType = string.IsNullOrEmpty(f.ContentType) ? "application/octet-stream" : f.ContentType, Data = ms.ToArray() });
+            }
+        }
+        catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "Anhängen fehlgeschlagen", ex.Message); }
+    }
+
+    async Task DeleteDocument(ContractDocument f)
+    {
+        if (await Dialog.Confirm($"Dokument „{f.FileName}“ vom Vertrag entfernen?", "Dokument entfernen",
+                new ConfirmOptions { OkButtonText = "Entfernen", CancelButtonText = "Abbrechen" }) != true) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        await db.ContractDocuments.Where(x => x.Id == f.Id).ExecuteDeleteAsync();
+        await LoadDocs(db);
+    }
+
+    async Task Preview(ContractDocument f)
+    {
+        var list = docs.Where(x => FilePreviewDialog.CanPreview(x.ContentType, x.FileName)).ToList();
+        await Dialog.OpenAsync<FilePreviewDialog>("Vorschau", new Dictionary<string, object?>
+            {
+                ["Files"] = list.Select(x => new FilePreviewDialog.PreviewFile(x.FileName, x.ContentType, $"api/contractdocs/{x.Id}")).ToList(),
+                ["StartIndex"] = Math.Max(0, list.IndexOf(f))
+            },
+            new DialogOptions { Width = "1000px", Height = "85vh", Resizable = true, Draggable = true, CloseDialogOnOverlayClick = true, CloseDialogOnEsc = true });
+    }
+
+    // ---- Aktionen ----
+    async Task Cancel()
+    {
+        if (!await Save()) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var c = await db.Contracts.Include(x => x.Contact).Include(x => x.Group).FirstAsync(x => x.Id == Id);
+        var draft = ContractService.CancellationDraft(c, null);
+        if (string.IsNullOrWhiteSpace(draft.To))
+            Toast.Notify(NotificationSeverity.Info, "Kein Empfänger", "Im Vertrag ist keine Kündigungs-E-Mail hinterlegt – bitte Empfänger eintragen.");
+        var sent = await Dialog.OpenAsync<EmailComposer>("Kündigung per E-Mail", new Dictionary<string, object?>
+        {
+            ["Draft"] = draft, ["RequestSubject"] = draft.Subject, ["RequestText"] = $"Kündigung des Vertrags {c.Title}", ["ContactName"] = c.Contact?.FullName
+        }, new DialogOptions { Width = "960px", Resizable = true, Draggable = true, CloseDialogOnOverlayClick = false });
+        if (sent is EmailMessage m)
+        {
+            await Contracts.MarkCancelledAsync(c.Id, m);
+            Toast.Notify(NotificationSeverity.Success, "Kündigung versendet", "Vertrag ist jetzt als gekündigt markiert, die E-Mail liegt bei den Dokumenten.");
+            await OnParametersSetAsync();
+        }
+    }
+
+    async Task CreateTicket()
+    {
+        if (!await Save()) return;
+        var t = await Contracts.CreateRenewalTicketAsync(Id!.Value, userId);
+        Toast.Notify(NotificationSeverity.Success, $"Ticket {t.Number} angelegt");
+        Nav.NavigateTo($"tickets/{t.Id}");
+    }
+
+    async Task SendReminder()
+    {
+        if (!await Save()) return;
+        busy = true;
+        try
+        {
+            var r = await Contracts.SendReminderAsync(Id!.Value);
+            Toast.Notify(NotificationSeverity.Info, "Erinnerung", r, 10000);
+            await OnParametersSetAsync();
+        }
+        catch (Exception ex) { Toast.Notify(NotificationSeverity.Error, "Erinnerung fehlgeschlagen", ex.Message); }
+        finally { busy = false; }
+    }
+
+    async Task Delete()
+    {
+        if (await Dialog.Confirm($"Vertrag „{model.Title}“ mit allen Dokumenten endgültig löschen? Tickets und Objekte bleiben erhalten.", "Vertrag löschen",
+                new ConfirmOptions { OkButtonText = "Löschen", CancelButtonText = "Abbrechen" }) != true) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        await db.Tickets.Where(t => t.ContractId == Id).ExecuteUpdateAsync(s => s.SetProperty(t => t.ContractId, (int?)null));
+        await db.Contracts.Where(c => c.Id == Id).ExecuteDeleteAsync();
+        Nav.NavigateTo("contracts");
+    }
+}

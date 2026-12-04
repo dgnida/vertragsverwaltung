@@ -134,3 +134,8 @@ html.qhd-dark input::placeholder, html.qhd-dark textarea::placeholder { color: r
 .qhd-info-table { width: 100%; border-collapse: collapse; }
 .qhd-info-table th { text-align: left; width: 35%; padding: .35rem .5rem .35rem 0; font-weight: 600; color: var(--rz-text-secondary-color); vertical-align: top; }
 .qhd-info-table td { padding: .35rem 0; border-bottom: 1px solid var(--rz-base-200); }
+
+/* Vertragsverwaltung: Fristen-Tabelle */
+.qhd-facts { width: 100%; border-collapse: collapse; }
+.qhd-facts td { padding: 3px 0; vertical-align: top; }
+.qhd-facts td:first-child { color: var(--rz-text-secondary-color); padding-right: 12px; }

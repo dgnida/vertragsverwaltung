@@ -1,0 +1,74 @@
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject DialogService Dialog
+
+<RadzenTemplateForm TItem="ContractGroup" Data="model" Submit="Save">
+    <RadzenRow Gap="1rem">
+        <RadzenColumn Size="12" SizeMD="8">
+            <RadzenFormField Text="Name *" Style="width:100%"><RadzenTextBox Name="Name" @bind-Value="model.Name" Placeholder="z.B. Versicherung" /></RadzenFormField>
+            <RadzenRequiredValidator Component="Name" Text="Pflichtfeld" />
+        </RadzenColumn>
+        <RadzenColumn Size="12" SizeMD="4">
+            <RadzenFormField Text="Art" Style="width:100%">
+                <RadzenDropDown TValue="ContractKind" Data="@(Enum.GetValues<ContractKind>())" @bind-Value="model.Kind" />
+            </RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="12">
+            <RadzenText TextStyle="TextStyle.Caption">
+                @(model.Kind == ContractKind.Dokument
+                    ? "Dokument: Es gibt keine Kündigungsfrist – erinnert wird vor dem Ablaufdatum (z.B. Reisepass, Personalausweis)."
+                    : "Vertrag: Erinnerung vor Ablauf der Kündigungsfrist.")
+            </RadzenText>
+        </RadzenColumn>
+        <RadzenColumn Size="12">
+            <RadzenFormField Text="Beschreibung" Style="width:100%"><RadzenTextArea @bind-Value="model.Description" Rows="2" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="6" SizeMD="3">
+            <RadzenFormField Text="Kündigungsfrist" Style="width:100%"><RadzenNumeric TValue="int?" @bind-Value="model.DefaultNoticeValue" Min="0" Disabled="@(model.Kind == ContractKind.Dokument)" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="6" SizeMD="3">
+            <RadzenFormField Text="Einheit" Style="width:100%"><RadzenDropDown TValue="PeriodUnit" Data="@(Enum.GetValues<PeriodUnit>())" @bind-Value="model.DefaultNoticeUnit" Disabled="@(model.Kind == ContractKind.Dokument)" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="6" SizeMD="3">
+            <RadzenFormField Text="Erinnern (Tage vorher)" Style="width:100%"><RadzenNumeric TValue="int?" @bind-Value="model.DefaultReminderDays" Min="0" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="6" SizeMD="3">
+            <RadzenFormField Text="Sortierung" Style="width:100%"><RadzenNumeric TValue="int" @bind-Value="model.SortOrder" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="8">
+            <RadzenFormField Text="Icon (Material-Name)" Style="width:100%">
+                <Start><RadzenIcon Icon="@(string.IsNullOrWhiteSpace(model.Icon) ? "description" : model.Icon)" /></Start>
+                <ChildContent><RadzenTextBox @bind-Value="model.Icon" Placeholder="z.B. shield, phone_iphone, badge" /></ChildContent>
+            </RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="4">
+            <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem" class="rz-mt-4">
+                <RadzenSwitch @bind-Value="model.Active" /> <RadzenText class="rz-mb-0">Aktiv</RadzenText>
+            </RadzenStack>
+        </RadzenColumn>
+    </RadzenRow>
+    <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="0.5rem" class="rz-mt-4">
+        <RadzenButton Text="Abbrechen" ButtonStyle="ButtonStyle.Light" Click="@(() => Dialog.Close(null))" />
+        <RadzenButton ButtonType="ButtonType.Submit" Icon="save" Text="Speichern" />
+    </RadzenStack>
+</RadzenTemplateForm>
+
+@code {
+    [Parameter] public int? GroupId { get; set; }
+    ContractGroup model = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        if (GroupId.HasValue) model = await db.ContractGroups.AsNoTracking().FirstAsync(g => g.Id == GroupId);
+        else model.SortOrder = (await db.ContractGroups.MaxAsync(g => (int?)g.SortOrder) ?? 0) + 10;
+    }
+
+    async Task Save()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        model.SubGroups = new();
+        if (model.Id == 0) db.ContractGroups.Add(model); else db.ContractGroups.Update(model);
+        await db.SaveChangesAsync();
+        Dialog.Close(model);
+    }
+}

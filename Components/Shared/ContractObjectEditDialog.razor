@@ -1,0 +1,131 @@
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject DialogService Dialog
+@inject NavigationManager Nav
+
+<RadzenTemplateForm TItem="ContractObject" Data="model" Submit="Save">
+    <RadzenRow Gap="1rem">
+        <RadzenColumn Size="12" SizeMD="8">
+            <RadzenFormField Text="Bezeichnung *" Style="width:100%"><RadzenTextBox Name="Name" @bind-Value="model.Name" Placeholder="z.B. Bürogebäude Hauptstraße, VW Golf B-XY 123" /></RadzenFormField>
+            <RadzenRequiredValidator Component="Name" Text="Pflichtfeld" />
+        </RadzenColumn>
+        <RadzenColumn Size="12" SizeMD="4">
+            <RadzenFormField Text="Objektart" Style="width:100%">
+                <RadzenDropDown TValue="string" Data="ContractObject.Types" @bind-Value="model.ObjectType" AllowClear="true" />
+            </RadzenFormField>
+        </RadzenColumn>
+
+        <RadzenColumn Size="12" SizeMD="6">
+            <RadzenFormField Text="@IdLabel" Style="width:100%"><RadzenTextBox @bind-Value="model.Identifier" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="12" SizeMD="6">
+            <RadzenFormField Text="@Id2Label" Style="width:100%"><RadzenTextBox @bind-Value="model.SecondaryIdentifier" /></RadzenFormField>
+        </RadzenColumn>
+        @if (!IsPlace && model.ObjectType != "Person")
+        {
+            <RadzenColumn Size="12" SizeMD="6">
+                <RadzenFormField Text="Hersteller / Marke" Style="width:100%"><RadzenTextBox @bind-Value="model.Manufacturer" /></RadzenFormField>
+            </RadzenColumn>
+            <RadzenColumn Size="12" SizeMD="6">
+                <RadzenFormField Text="Modell / Typ" Style="width:100%"><RadzenTextBox @bind-Value="model.Model" /></RadzenFormField>
+            </RadzenColumn>
+        }
+        <RadzenColumn Size="12" SizeMD="6">
+            <RadzenFormField Text="Straße" Style="width:100%"><RadzenTextBox @bind-Value="model.Street" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="4" SizeMD="2">
+            <RadzenFormField Text="PLZ" Style="width:100%"><RadzenTextBox @bind-Value="model.Zip" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="8" SizeMD="4">
+            <RadzenFormField Text="Ort" Style="width:100%"><RadzenTextBox @bind-Value="model.City" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="12" SizeMD="6">
+            <RadzenFormField Text="Standort / Raum" Style="width:100%"><RadzenTextBox @bind-Value="model.Location" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="12" SizeMD="6">
+            <RadzenFormField Text="Eigentümer / Halter" Style="width:100%"><RadzenTextBox @bind-Value="model.Owner" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="6" SizeMD="3">
+            <RadzenFormField Text="@(model.ObjectType == "Person" ? "Geburtsdatum" : "Anschaffung / Erwerb")" Style="width:100%"><RadzenDatePicker TValue="DateTime?" @bind-Value="model.AcquiredDate" DateFormat="dd.MM.yyyy" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="6" SizeMD="3">
+            <RadzenFormField Text="Kaufpreis (€)" Style="width:100%"><RadzenNumeric TValue="decimal?" @bind-Value="model.PurchasePrice" Format="N2" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="6" SizeMD="3">
+            <RadzenFormField Text="Zeitwert (€)" Style="width:100%"><RadzenNumeric TValue="decimal?" @bind-Value="model.CurrentValue" Format="N2" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="6" SizeMD="3">
+            <RadzenFormField Text="Garantie bis" Style="width:100%"><RadzenDatePicker TValue="DateTime?" @bind-Value="model.WarrantyUntil" DateFormat="dd.MM.yyyy" /></RadzenFormField>
+        </RadzenColumn>
+        @if (IsPlace)
+        {
+            <RadzenColumn Size="6" SizeMD="3">
+                <RadzenFormField Text="Baujahr" Style="width:100%"><RadzenNumeric TValue="int?" @bind-Value="model.YearBuilt" Min="1000" Max="2200" /></RadzenFormField>
+            </RadzenColumn>
+            <RadzenColumn Size="6" SizeMD="3">
+                <RadzenFormField Text="Fläche (m²)" Style="width:100%"><RadzenNumeric TValue="double?" @bind-Value="model.AreaSqm" Min="0" /></RadzenFormField>
+            </RadzenColumn>
+        }
+        <RadzenColumn Size="12">
+            <RadzenFormField Text="Notizen" Style="width:100%"><RadzenTextArea @bind-Value="model.Notes" Rows="2" /></RadzenFormField>
+        </RadzenColumn>
+        <RadzenColumn Size="12">
+            <RadzenStack Orientation="Orientation.Horizontal" AlignItems="AlignItems.Center" Gap="0.5rem">
+                <RadzenSwitch @bind-Value="model.Active" /> <RadzenText class="rz-mb-0">Aktiv (z.B. aus = verkauft / ausgemustert)</RadzenText>
+            </RadzenStack>
+        </RadzenColumn>
+        @if (contracts.Count > 0)
+        {
+            <RadzenColumn Size="12">
+                <RadzenText TextStyle="TextStyle.Subtitle2" class="rz-mb-1">Zugeordnete Verträge</RadzenText>
+                @foreach (var c in contracts)
+                {
+                    <div><a class="rz-link" href="javascript:void(0)" @onclick="@(() => { Dialog.Close(null); Nav.NavigateTo($"contracts/{c.Id}"); })">@c.Number – @c.Title</a> <RadzenText TextStyle="TextStyle.Caption" Style="display:inline">(@c.Status)</RadzenText></div>
+                }
+            </RadzenColumn>
+        }
+    </RadzenRow>
+    <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.End" Gap="0.5rem" class="rz-mt-4">
+        <RadzenButton Text="Abbrechen" ButtonStyle="ButtonStyle.Light" Click="@(() => Dialog.Close(null))" />
+        <RadzenButton ButtonType="ButtonType.Submit" Icon="save" Text="Speichern" />
+    </RadzenStack>
+</RadzenTemplateForm>
+
+@code {
+    [Parameter] public int? ObjectId { get; set; }
+    [Parameter] public ContractObject? Prefill { get; set; }
+    ContractObject model = new();
+    List<Contract> contracts = new();
+
+    bool IsPlace => model.ObjectType is "Gebäude" or "Wohnung" or "Grundstück";
+    string IdLabel => model.ObjectType switch
+    {
+        "Fahrzeug" => "Kennzeichen", "Gebäude" or "Wohnung" or "Grundstück" => "Flurstück / Objektnummer",
+        "Person" => "Personal-/Ausweisnummer", "Anschluss" => "Rufnummer / Anschlusskennung", "Software" => "Lizenzschlüssel / Kundennr.",
+        _ => "Seriennummer / Inventarnummer"
+    };
+    string Id2Label => model.ObjectType switch
+    {
+        "Fahrzeug" => "Fahrgestellnummer (FIN)", "Mobilgerät" => "IMEI", "Hardware" => "MAC-Adresse / zweite Kennung",
+        "Anschluss" => "Vertrags-/Leitungs-ID", _ => "Weitere Kennung"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        if (ObjectId.HasValue)
+        {
+            model = await db.ContractObjects.AsNoTracking().FirstAsync(o => o.Id == ObjectId);
+            contracts = await db.ContractObjectLinks.Where(l => l.ObjectId == ObjectId).Select(l => l.Contract!).OrderBy(c => c.Title).ToListAsync();
+        }
+        else if (Prefill != null) model = Prefill;
+    }
+
+    async Task Save()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        model.ContractLinks = new();
+        if (model.Id == 0) db.ContractObjects.Add(model); else db.ContractObjects.Update(model);
+        await db.SaveChangesAsync();
+        Dialog.Close(model);
+    }
+}

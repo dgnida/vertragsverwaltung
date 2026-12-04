@@ -1,0 +1,99 @@
+@page "/contracts"
+@inject GridSettingsService GridPrefs
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject NavigationManager Nav
+
+<PageTitle>Verträge</PageTitle>
+<RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" Wrap="FlexWrap.Wrap" class="rz-mb-2">
+    <RadzenText TextStyle="TextStyle.H4" class="rz-mb-0">Verträge</RadzenText>
+    <RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem">
+        <RadzenButton Icon="document_scanner" Text="Aus Dokument erstellen" ButtonStyle="ButtonStyle.Secondary" Click="@(() => Nav.NavigateTo("contracts/new?ai=1"))" />
+        <RadzenButton Icon="add" Text="Neuer Vertrag" Click="@(() => Nav.NavigateTo("contracts/new"))" />
+    </RadzenStack>
+</RadzenStack>
+
+<RadzenStack Orientation="Orientation.Horizontal" Gap="0.5rem" AlignItems="AlignItems.Center" Wrap="FlexWrap.Wrap" class="rz-mb-2">
+    <RadzenDropDown TValue="int?" Data="groups" TextProperty="Name" ValueProperty="Id" @bind-Value="groupId" AllowClear="true" Placeholder="Alle Gruppen" Style="width:200px"
+                    Change="@(_ => subGroupId = null)" />
+    <RadzenDropDown TValue="int?" Data="@(subGroups.Where(s => s.GroupId == groupId))" TextProperty="Name" ValueProperty="Id" @bind-Value="subGroupId" AllowClear="true"
+                    Placeholder="Alle Untergruppen" Style="width:200px" Disabled="@(groupId == null)" />
+    <RadzenDropDown TValue="ContractStatus?" Data="@(Enum.GetValues<ContractStatus>().Cast<ContractStatus?>())" @bind-Value="status" AllowClear="true" Placeholder="Alle Status" Style="width:150px" />
+    <RadzenDropDown TValue="int?" Data="dueOptions" TextProperty="Text" ValueProperty="Days" @bind-Value="dueDays" AllowClear="true" Placeholder="Frist: alle" Style="width:180px" />
+    <RadzenTextBox @bind-Value="search" @oninput="@(e => { search = e.Value?.ToString(); })" Placeholder="Suchen…" Style="width:220px" />
+    <RadzenText TextStyle="TextStyle.Caption" class="rz-mb-0">@Filtered.Count() Verträge · Kosten p.a.: @Filtered.Sum(r => r.Yearly ?? 0).ToString("N2") €</RadzenText>
+</RadzenStack>
+
+<RadzenDataGrid @bind-Settings="grid.Value" AllowColumnResize="true" Data="Filtered" TItem="Row" AllowSorting="true" AllowPaging="true" PageSize="25" Density="Density.Compact"
+                RowClick="@(a => Nav.NavigateTo($"contracts/{a.Data.Id}"))" RowRender="RowRender" Style="cursor:pointer">
+    <Columns>
+        <RadzenDataGridColumn Property="Number" Title="Nr." Width="90px" />
+        <RadzenDataGridColumn Property="Title" Title="Vertrag">
+            <Template Context="r"><RadzenIcon Icon="@(r.Icon ?? "description")" Style="font-size:1.1em;vertical-align:middle" /> @r.Title</Template>
+        </RadzenDataGridColumn>
+        <RadzenDataGridColumn Property="Group" Title="Gruppe / Untergruppe" />
+        <RadzenDataGridColumn Property="Partner" Title="Vertragspartner" />
+        <RadzenDataGridColumn Property="Objects" Title="Objekte" />
+        <RadzenDataGridColumn Property="Status" Title="Status" Width="110px" />
+        <RadzenDataGridColumn Property="TermEnd" Title="Laufzeitende" Width="120px" FormatString="{0:dd.MM.yyyy}" />
+        <RadzenDataGridColumn Property="Deadline" Title="Kündigen bis" Width="130px">
+            <Template Context="r">
+                @if (r.Deadline != null)
+                {
+                    <span title="@(r.DaysLeft) Tage">@r.Deadline.Value.ToString("dd.MM.yyyy")</span>
+                    @if (r.DaysLeft is >= 0 and <= 60) { <RadzenBadge BadgeStyle="@(r.DaysLeft <= 14 ? BadgeStyle.Danger : BadgeStyle.Warning)" Text="@($"{r.DaysLeft} T")" class="rz-ms-1" /> }
+                }
+            </Template>
+        </RadzenDataGridColumn>
+        <RadzenDataGridColumn Property="Yearly" Title="€ p.a." Width="100px" FormatString="{0:N2}" TextAlign="TextAlign.Right" />
+    </Columns>
+</RadzenDataGrid>
+
+@code {
+    GridState grid = new();
+    record Row(int Id, string Number, string Title, string? Icon, int? GroupId, int? SubGroupId, string Group, string? Partner, string Objects,
+        ContractStatus Status, DateTime? TermEnd, DateTime? Deadline, int? DaysLeft, decimal? Yearly, string Search);
+    record DueOption(string Text, int Days);
+    List<Row> rows = new();
+    List<ContractGroup> groups = new();
+    List<ContractSubGroup> subGroups = new();
+    int? groupId, subGroupId, dueDays;
+    ContractStatus? status;
+    string? search;
+    readonly List<DueOption> dueOptions = new() { new("Frist in 30 Tagen", 30), new("Frist in 90 Tagen", 90), new("Frist in 180 Tagen", 180), new("Frist in 1 Jahr", 365) };
+
+    IEnumerable<Row> Filtered => rows
+        .Where(r => groupId == null || r.GroupId == groupId)
+        .Where(r => subGroupId == null || r.SubGroupId == subGroupId)
+        .Where(r => status == null || r.Status == status)
+        .Where(r => dueDays == null || (r.DaysLeft is >= 0 && r.DaysLeft <= dueDays))
+        .Where(r => string.IsNullOrWhiteSpace(search) || r.Search.Contains(search, StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync()
+    {
+        var q = System.Web.HttpUtility.ParseQueryString(new Uri(Nav.Uri).Query);
+        if (int.TryParse(q["due"], out var d)) dueDays = d;
+        await GridPrefs.LoadAsync(grid, "contracts");
+        await using var db = await DbFactory.CreateDbContextAsync();
+        groups = await db.ContractGroups.OrderBy(g => g.SortOrder).ThenBy(g => g.Name).ToListAsync();
+        subGroups = await db.ContractSubGroups.OrderBy(g => g.SortOrder).ThenBy(g => g.Name).ToListAsync();
+        var list = await db.Contracts.AsNoTracking().Include(c => c.Group).Include(c => c.SubGroup).Include(c => c.Company)
+            .Include(c => c.ObjectLinks).ThenInclude(l => l.Object).ToListAsync();
+        var today = DateTime.Today;
+        rows = list.Select(c =>
+        {
+            var active = c.Status is ContractStatus.Aktiv or ContractStatus.Entwurf;
+            var deadline = active ? c.NoticeDeadline(today) : null;
+            var objects = string.Join(", ", c.ObjectLinks.Select(l => l.Object!.Name));
+            var group = string.Join(" / ", new[] { c.Group?.Name, c.SubGroup?.Name }.Where(x => x != null));
+            return new Row(c.Id, c.Number, c.Title, c.Group?.Icon, c.GroupId, c.SubGroupId, group, c.Company?.Name, objects, c.Status,
+                c.CurrentTermEnd(today), deadline, deadline == null ? null : (int)(deadline.Value - today).TotalDays,
+                c.Status == ContractStatus.Beendet ? null : c.YearlyCost,
+                $"{c.Number} {c.Title} {group} {c.Company?.Name} {objects} {c.ContractNumber} {c.CustomerNumber} {c.Holder}");
+        }).OrderBy(r => r.Deadline ?? DateTime.MaxValue).ToList();
+    }
+
+    void RowRender(RowRenderEventArgs<Row> a)
+    {
+        if (a.Data.Status is ContractStatus.Gekündigt or ContractStatus.Beendet) a.Attributes["style"] = "opacity:.6";
+    }
+}

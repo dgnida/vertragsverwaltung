@@ -1,0 +1,147 @@
+@page "/contract-groups"
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject DialogService Dialog
+@inject NotificationService Toast
+
+<PageTitle>Vertragsgruppen</PageTitle>
+<RadzenText TextStyle="TextStyle.H4">Vertragsgruppen &amp; Untergruppen</RadzenText>
+
+<RadzenRow Gap="1rem">
+    <RadzenColumn Size="12" SizeLG="6">
+        <RadzenCard>
+            <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" class="rz-mb-2">
+                <RadzenText TextStyle="TextStyle.H6" class="rz-mb-0">Vertragsgruppen</RadzenText>
+                <RadzenButton Icon="add" Text="Neue Gruppe" Size="ButtonSize.Small" Click="NewGroup" />
+            </RadzenStack>
+            <RadzenDataGrid TItem="GroupRow" Data="groups" Density="Density.Compact" AllowSorting="true" SelectionMode="DataGridSelectionMode.Single"
+                            @bind-Value="selection" RowSelect="@(r => { selectedId = r.Id; })" Style="cursor:pointer">
+                <Columns>
+                    <RadzenDataGridColumn Title="" Width="44px" Sortable="false">
+                        <Template Context="g"><RadzenIcon Icon="@(g.Icon ?? "description")" /></Template>
+                    </RadzenDataGridColumn>
+                    <RadzenDataGridColumn Property="Name" Title="Name">
+                        <Template Context="g"><span style="@(g.Active ? "" : "text-decoration:line-through;opacity:.6")">@g.Name</span></Template>
+                    </RadzenDataGridColumn>
+                    <RadzenDataGridColumn Property="Kind" Title="Art" Width="100px" />
+                    <RadzenDataGridColumn Property="Notice" Title="Frist" Width="100px" />
+                    <RadzenDataGridColumn Property="SubCount" Title="Untergr." Width="90px" />
+                    <RadzenDataGridColumn Property="ContractCount" Title="Verträge" Width="90px" />
+                    <RadzenDataGridColumn Title="" Width="96px" Sortable="false">
+                        <Template Context="g">
+                            <RadzenButton Icon="edit" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" Click="@(() => EditGroup(g.Id))" @onclick:stopPropagation="true" />
+                            <RadzenButton Icon="delete" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" ButtonStyle="ButtonStyle.Danger" Click="@(() => DeleteGroup(g))" @onclick:stopPropagation="true" />
+                        </Template>
+                    </RadzenDataGridColumn>
+                </Columns>
+            </RadzenDataGrid>
+        </RadzenCard>
+    </RadzenColumn>
+    <RadzenColumn Size="12" SizeLG="6">
+        <RadzenCard>
+            <RadzenStack Orientation="Orientation.Horizontal" JustifyContent="JustifyContent.SpaceBetween" AlignItems="AlignItems.Center" class="rz-mb-2">
+                <RadzenText TextStyle="TextStyle.H6" class="rz-mb-0">Untergruppen @(Selected != null ? $"von „{Selected.Name}“" : "")</RadzenText>
+                <RadzenButton Icon="add" Text="Neue Untergruppe" Size="ButtonSize.Small" Disabled="@(Selected == null)" Click="NewSub" />
+            </RadzenStack>
+            @if (Selected == null)
+            {
+                <RadzenText TextStyle="TextStyle.Body2">Links eine Vertragsgruppe auswählen.</RadzenText>
+            }
+            else
+            {
+                <RadzenDataGrid TItem="ContractSubGroup" Data="subs" Density="Density.Compact" AllowSorting="true">
+                    <Columns>
+                        <RadzenDataGridColumn Property="Name" Title="Name">
+                            <Template Context="s"><span style="@(s.Active ? "" : "text-decoration:line-through;opacity:.6")">@s.Name</span></Template>
+                        </RadzenDataGridColumn>
+                        <RadzenDataGridColumn Property="DefaultTermMonths" Title="Laufzeit" Width="90px" />
+                        <RadzenDataGridColumn Title="Frist" Width="110px">
+                            <Template Context="s">@(s.DefaultNoticeValue != null ? $"{s.DefaultNoticeValue} {s.DefaultNoticeUnit}" : "")</Template>
+                        </RadzenDataGridColumn>
+                        <RadzenDataGridColumn Property="TypicalObjectType" Title="Objektart" Width="120px" />
+                        <RadzenDataGridColumn Title="" Width="96px" Sortable="false">
+                            <Template Context="s">
+                                <RadzenButton Icon="edit" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" Click="@(() => EditSub(s.Id))" />
+                                <RadzenButton Icon="delete" Size="ButtonSize.ExtraSmall" Variant="Variant.Text" ButtonStyle="ButtonStyle.Danger" Click="@(() => DeleteSub(s))" />
+                            </Template>
+                        </RadzenDataGridColumn>
+                    </Columns>
+                </RadzenDataGrid>
+            }
+        </RadzenCard>
+    </RadzenColumn>
+</RadzenRow>
+
+@code {
+    record GroupRow(int Id, string Name, string? Icon, ContractKind Kind, string Notice, int SubCount, int ContractCount, bool Active);
+    List<GroupRow> groups = new();
+    List<ContractSubGroup> allSubs = new();
+    IList<GroupRow>? selection;
+    int? selectedId;
+    GroupRow? Selected => groups.FirstOrDefault(g => g.Id == selectedId);
+    IEnumerable<ContractSubGroup> subs => allSubs.Where(s => s.GroupId == selectedId).OrderBy(s => s.SortOrder).ThenBy(s => s.Name);
+
+    protected override async Task OnInitializedAsync() => await Load();
+
+    async Task Load()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        groups = (await db.ContractGroups.OrderBy(g => g.SortOrder).ThenBy(g => g.Name)
+                .Select(g => new { g, Subs = g.SubGroups.Count, Contracts = db.Contracts.Count(c => c.GroupId == g.Id) }).ToListAsync())
+            .Select(x => new GroupRow(x.g.Id, x.g.Name, x.g.Icon, x.g.Kind,
+                x.g.Kind == ContractKind.Dokument ? "Ablauf" : x.g.DefaultNoticeValue != null ? $"{x.g.DefaultNoticeValue} {x.g.DefaultNoticeUnit}" : "",
+                x.Subs, x.Contracts, x.g.Active)).ToList();
+        allSubs = await db.ContractSubGroups.AsNoTracking().ToListAsync();
+        selectedId ??= groups.FirstOrDefault()?.Id;
+        selection = groups.Where(g => g.Id == selectedId).ToList();
+    }
+
+    async Task NewGroup()
+    {
+        if (await Dialog.OpenAsync<ContractGroupEditDialog>("Neue Vertragsgruppe", null, new DialogOptions { Width = "720px" }) is ContractGroup g)
+        { selectedId = g.Id; await Load(); }
+    }
+
+    async Task EditGroup(int id)
+    {
+        if (await Dialog.OpenAsync<ContractGroupEditDialog>("Vertragsgruppe bearbeiten", new Dictionary<string, object?> { ["GroupId"] = id }, new DialogOptions { Width = "720px" }) != null)
+            await Load();
+    }
+
+    async Task DeleteGroup(GroupRow g)
+    {
+        var msg = g.ContractCount > 0
+            ? $"Gruppe „{g.Name}“ mit allen Untergruppen löschen? {g.ContractCount} Vertrag/Verträge verlieren die Zuordnung (bleiben aber erhalten)."
+            : $"Gruppe „{g.Name}“ mit allen Untergruppen löschen?";
+        if (await Dialog.Confirm(msg, "Gruppe löschen", new ConfirmOptions { OkButtonText = "Löschen", CancelButtonText = "Abbrechen" }) != true) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var subIds = await db.ContractSubGroups.Where(s => s.GroupId == g.Id).Select(s => s.Id).ToListAsync();
+        await db.Contracts.Where(c => c.GroupId == g.Id || (c.SubGroupId != null && subIds.Contains(c.SubGroupId.Value)))
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.GroupId, (int?)null).SetProperty(c => c.SubGroupId, (int?)null));
+        await db.ContractSubGroups.Where(s => s.GroupId == g.Id).ExecuteDeleteAsync();
+        await db.ContractGroups.Where(x => x.Id == g.Id).ExecuteDeleteAsync();
+        if (selectedId == g.Id) selectedId = null;
+        await Load();
+    }
+
+    async Task NewSub()
+    {
+        if (await Dialog.OpenAsync<ContractSubGroupEditDialog>("Neue Untergruppe", new Dictionary<string, object?> { ["GroupId"] = selectedId!.Value }, new DialogOptions { Width = "720px" }) != null)
+            await Load();
+    }
+
+    async Task EditSub(int id)
+    {
+        if (await Dialog.OpenAsync<ContractSubGroupEditDialog>("Untergruppe bearbeiten", new Dictionary<string, object?> { ["SubGroupId"] = id }, new DialogOptions { Width = "720px" }) != null)
+            await Load();
+    }
+
+    async Task DeleteSub(ContractSubGroup s)
+    {
+        if (await Dialog.Confirm($"Untergruppe „{s.Name}“ löschen? Zugeordnete Verträge verlieren die Untergruppe.", "Untergruppe löschen",
+                new ConfirmOptions { OkButtonText = "Löschen", CancelButtonText = "Abbrechen" }) != true) return;
+        await using var db = await DbFactory.CreateDbContextAsync();
+        await db.Contracts.Where(c => c.SubGroupId == s.Id).ExecuteUpdateAsync(x => x.SetProperty(c => c.SubGroupId, (int?)null));
+        await db.ContractSubGroups.Where(x => x.Id == s.Id).ExecuteDeleteAsync();
+        await Load();
+    }
+}

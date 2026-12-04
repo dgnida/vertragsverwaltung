@@ -24,6 +24,12 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<SenderBlacklistEntry> SenderBlacklist => Set<SenderBlacklistEntry>();
     public DbSet<SuggestionRule> SuggestionRules => Set<SuggestionRule>();
     public DbSet<UserGridSetting> UserGridSettings => Set<UserGridSetting>();
+    public DbSet<ContractGroup> ContractGroups => Set<ContractGroup>();
+    public DbSet<ContractSubGroup> ContractSubGroups => Set<ContractSubGroup>();
+    public DbSet<Contract> Contracts => Set<Contract>();
+    public DbSet<ContractObject> ContractObjects => Set<ContractObject>();
+    public DbSet<ContractObjectLink> ContractObjectLinks => Set<ContractObjectLink>();
+    public DbSet<ContractDocument> ContractDocuments => Set<ContractDocument>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -48,5 +54,17 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
         b.Entity<SuggestionRule>().HasOne(r => r.TargetCompany).WithMany().HasForeignKey(r => r.TargetCompanyId).OnDelete(DeleteBehavior.SetNull);
         b.Entity<SenderBlacklistEntry>().HasIndex(x => x.Pattern);
         b.Entity<UserGridSetting>().HasIndex(x => new { x.UserId, x.GridKey }).IsUnique();
+
+        // Vertragsverwaltung
+        b.Entity<ContractGroup>().HasMany(g => g.SubGroups).WithOne(x => x.Group!).HasForeignKey(x => x.GroupId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<Contract>().HasOne(c => c.Group).WithMany().HasForeignKey(c => c.GroupId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<Contract>().HasOne(c => c.SubGroup).WithMany().HasForeignKey(c => c.SubGroupId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<Contract>().HasOne(c => c.Company).WithMany().HasForeignKey(c => c.CompanyId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<Contract>().HasOne(c => c.Contact).WithMany().HasForeignKey(c => c.ContactId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<Contract>().HasOne(c => c.ResponsibleUser).WithMany().HasForeignKey(c => c.ResponsibleUserId).OnDelete(DeleteBehavior.SetNull);
+        b.Entity<Contract>().HasMany(c => c.Documents).WithOne().HasForeignKey(d => d.ContractId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<ContractObjectLink>().HasKey(l => new { l.ContractId, l.ObjectId });
+        b.Entity<ContractObjectLink>().HasOne(l => l.Contract).WithMany(c => c.ObjectLinks).HasForeignKey(l => l.ContractId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<ContractObjectLink>().HasOne(l => l.Object).WithMany(o => o.ContractLinks).HasForeignKey(l => l.ObjectId).OnDelete(DeleteBehavior.Cascade);
     }
 }

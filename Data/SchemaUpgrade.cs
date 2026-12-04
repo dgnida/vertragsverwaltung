@@ -48,6 +48,7 @@ public static class SchemaUpgrade
         ("AspNetUsers", "ImapUidValidity", "INTEGER NULL"),
         ("AspNetUsers", "ImapLastPoll", "TEXT NULL"),
         ("AspNetUsers", "ImapLastError", "TEXT NULL"),
+        ("Tickets", "ContractId", "INTEGER NULL"),
         ("KnowledgeArticles", "SubCategory", "TEXT NULL"),
         ("KnowledgeArticles", "Product", "TEXT NULL"),
         ("TicketSuggestions", "MergedIntoId", "INTEGER NULL"),
@@ -132,6 +133,59 @@ public static class SchemaUpgrade
             "Id" INTEGER NOT NULL CONSTRAINT "PK_UserGridSettings" PRIMARY KEY AUTOINCREMENT,
             "UserId" TEXT NOT NULL, "GridKey" TEXT NOT NULL, "Json" TEXT NOT NULL, "UpdatedAt" TEXT NOT NULL);
         CREATE UNIQUE INDEX IF NOT EXISTS "IX_UserGridSettings_UserId_GridKey" ON "UserGridSettings" ("UserId", "GridKey");
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS "ContractGroups" (
+            "Id" INTEGER NOT NULL CONSTRAINT "PK_ContractGroups" PRIMARY KEY AUTOINCREMENT,
+            "Name" TEXT NOT NULL, "Description" TEXT NULL, "Kind" INTEGER NOT NULL, "Icon" TEXT NULL, "SortOrder" INTEGER NOT NULL,
+            "DefaultNoticeValue" INTEGER NULL, "DefaultNoticeUnit" INTEGER NOT NULL, "DefaultReminderDays" INTEGER NULL, "Active" INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS "ContractSubGroups" (
+            "Id" INTEGER NOT NULL CONSTRAINT "PK_ContractSubGroups" PRIMARY KEY AUTOINCREMENT,
+            "GroupId" INTEGER NOT NULL, "Name" TEXT NOT NULL, "Description" TEXT NULL, "SortOrder" INTEGER NOT NULL,
+            "DefaultTermMonths" INTEGER NULL, "DefaultRenewalMonths" INTEGER NULL, "DefaultNoticeValue" INTEGER NULL, "DefaultNoticeUnit" INTEGER NULL,
+            "TypicalObjectType" TEXT NULL, "Active" INTEGER NOT NULL,
+            CONSTRAINT "FK_ContractSubGroups_ContractGroups_GroupId" FOREIGN KEY ("GroupId") REFERENCES "ContractGroups" ("Id") ON DELETE CASCADE);
+        CREATE INDEX IF NOT EXISTS "IX_ContractSubGroups_GroupId" ON "ContractSubGroups" ("GroupId");
+        CREATE TABLE IF NOT EXISTS "Contracts" (
+            "Id" INTEGER NOT NULL CONSTRAINT "PK_Contracts" PRIMARY KEY AUTOINCREMENT,
+            "Title" TEXT NOT NULL, "GroupId" INTEGER NULL, "SubGroupId" INTEGER NULL, "Status" INTEGER NOT NULL,
+            "CompanyId" INTEGER NULL, "ContactId" INTEGER NULL, "ContractNumber" TEXT NULL, "CustomerNumber" TEXT NULL, "Holder" TEXT NULL,
+            "SignedDate" TEXT NULL, "StartDate" TEXT NULL, "EndDate" TEXT NULL, "MinTermMonths" INTEGER NULL, "AutoRenewal" INTEGER NOT NULL,
+            "RenewalMonths" INTEGER NULL, "NoticeValue" INTEGER NULL, "NoticeUnit" INTEGER NOT NULL,
+            "Amount" TEXT NULL, "PaymentInterval" INTEGER NOT NULL, "PaymentMethod" TEXT NULL,
+            "CancellationEmail" TEXT NULL, "CancellationAddress" TEXT NULL, "CancelledAt" TEXT NULL, "CancellationEffectiveDate" TEXT NULL,
+            "CancellationConfirmed" INTEGER NOT NULL, "ResponsibleUserId" TEXT NULL, "ReminderEnabled" INTEGER NOT NULL,
+            "ReminderDaysBefore" INTEGER NOT NULL, "ReminderRecipients" TEXT NULL, "ReminderCreatesTicket" INTEGER NOT NULL,
+            "ReminderSentAt" TEXT NULL, "ReminderSentForDeadline" TEXT NULL, "ReminderLastError" TEXT NULL,
+            "Notes" TEXT NULL, "CreatedAt" TEXT NOT NULL, "UpdatedAt" TEXT NOT NULL,
+            CONSTRAINT "FK_Contracts_ContractGroups_GroupId" FOREIGN KEY ("GroupId") REFERENCES "ContractGroups" ("Id") ON DELETE SET NULL,
+            CONSTRAINT "FK_Contracts_ContractSubGroups_SubGroupId" FOREIGN KEY ("SubGroupId") REFERENCES "ContractSubGroups" ("Id") ON DELETE SET NULL,
+            CONSTRAINT "FK_Contracts_Companies_CompanyId" FOREIGN KEY ("CompanyId") REFERENCES "Companies" ("Id") ON DELETE SET NULL,
+            CONSTRAINT "FK_Contracts_Contacts_ContactId" FOREIGN KEY ("ContactId") REFERENCES "Contacts" ("Id") ON DELETE SET NULL,
+            CONSTRAINT "FK_Contracts_AspNetUsers_ResponsibleUserId" FOREIGN KEY ("ResponsibleUserId") REFERENCES "AspNetUsers" ("Id") ON DELETE SET NULL);
+        CREATE INDEX IF NOT EXISTS "IX_Contracts_GroupId" ON "Contracts" ("GroupId");
+        CREATE INDEX IF NOT EXISTS "IX_Contracts_SubGroupId" ON "Contracts" ("SubGroupId");
+        CREATE INDEX IF NOT EXISTS "IX_Contracts_CompanyId" ON "Contracts" ("CompanyId");
+        CREATE INDEX IF NOT EXISTS "IX_Contracts_ContactId" ON "Contracts" ("ContactId");
+        CREATE INDEX IF NOT EXISTS "IX_Contracts_ResponsibleUserId" ON "Contracts" ("ResponsibleUserId");
+        CREATE TABLE IF NOT EXISTS "ContractObjects" (
+            "Id" INTEGER NOT NULL CONSTRAINT "PK_ContractObjects" PRIMARY KEY AUTOINCREMENT,
+            "Name" TEXT NOT NULL, "ObjectType" TEXT NULL, "Identifier" TEXT NULL, "Manufacturer" TEXT NULL, "Model" TEXT NULL,
+            "SecondaryIdentifier" TEXT NULL, "Street" TEXT NULL, "Zip" TEXT NULL, "City" TEXT NULL, "Location" TEXT NULL,
+            "AcquiredDate" TEXT NULL, "PurchasePrice" TEXT NULL, "CurrentValue" TEXT NULL, "YearBuilt" INTEGER NULL, "AreaSqm" REAL NULL,
+            "Owner" TEXT NULL, "WarrantyUntil" TEXT NULL, "Notes" TEXT NULL, "Active" INTEGER NOT NULL, "CreatedAt" TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS "ContractObjectLinks" (
+            "ContractId" INTEGER NOT NULL, "ObjectId" INTEGER NOT NULL,
+            CONSTRAINT "PK_ContractObjectLinks" PRIMARY KEY ("ContractId", "ObjectId"),
+            CONSTRAINT "FK_ContractObjectLinks_Contracts_ContractId" FOREIGN KEY ("ContractId") REFERENCES "Contracts" ("Id") ON DELETE CASCADE,
+            CONSTRAINT "FK_ContractObjectLinks_ContractObjects_ObjectId" FOREIGN KEY ("ObjectId") REFERENCES "ContractObjects" ("Id") ON DELETE CASCADE);
+        CREATE INDEX IF NOT EXISTS "IX_ContractObjectLinks_ObjectId" ON "ContractObjectLinks" ("ObjectId");
+        CREATE TABLE IF NOT EXISTS "ContractDocuments" (
+            "Id" INTEGER NOT NULL CONSTRAINT "PK_ContractDocuments" PRIMARY KEY AUTOINCREMENT,
+            "ContractId" INTEGER NOT NULL, "FileName" TEXT NOT NULL, "ContentType" TEXT NOT NULL, "Data" BLOB NOT NULL, "Size" INTEGER NOT NULL,
+            "Description" TEXT NULL, "IsSource" INTEGER NOT NULL, "UserId" TEXT NULL, "CreatedAt" TEXT NOT NULL,
+            CONSTRAINT "FK_ContractDocuments_Contracts_ContractId" FOREIGN KEY ("ContractId") REFERENCES "Contracts" ("Id") ON DELETE CASCADE);
+        CREATE INDEX IF NOT EXISTS "IX_ContractDocuments_ContractId" ON "ContractDocuments" ("ContractId");
         """,
     };
 
